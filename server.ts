@@ -1106,12 +1106,172 @@ function expireStaleRequests() {
 }
 
 function getSubject(req: Request, fallback: string): string {
+  const auth = req.header('authorization');
+  if (typeof auth === 'string' && auth.startsWith('Bearer ')) {
+    const verified = verifyAuthToken(auth.slice(7).trim());
+    if (verified) return verified.sub;
+  }
   const header = req.header('x-user-subject');
   if (typeof header === 'string' && header.trim().length > 0) {
     return header.trim();
   }
   return fallback;
 }
+
+// ==========================================
+// Signed Session Tokens & MFA Step-Up Auth
+// ==========================================
+const TOKEN_SECRET = isSecretConfigured('JWT_SECRET')
+  ? (process.env.JWT_SECRET as string).trim()
+  : crypto.randomBytes(32).toString('hex');
+
+type TokenPayload = {
+  jti: string;
+  sub: string;
+  roles: string[];
+  iat: number;
+  exp: number;
+};
+
+const revokedTokenIds = new Set<string>();
+
+function base64UrlEncode(input: string): string {
+  return Buffer.from(input, 'utf8').toString('base64url');
+}
+
+function signAuthToken(subject: string): { token: string; expiresAt: string; payload: TokenPayload } {
+  const nowSec = Math.floor(Date.now() / 1000);
+  const expSec = nowSec + runtimeConfig.jwt.expirationSeconds;
+  const payload: TokenPayload = {
+    jti: crypto.randomUUID(),
+    sub: subject,
+    roles: getOperatorRoles(subject),
+    iat: nowSec,
+    exp: expSec,
+  };
+  const headerPart = base64UrlEncode(JSON.stringify({ alg: 'HS256', typ: 'JWT' }));
+  const payloadPart = base64UrlEncode(JSON.stringify(payload));
+  const sig = crypto
+    .createHmac('sha256', TOKEN_SECRET)
+    .update(`${headerPart}.${payloadPart}`)
+    .digest('base64url');
+  return {
+    token: `${headerPart}.${payloadPart}.${sig}`,
+    expiresAt: new Date(expSec * 1000).toISOString(),
+    payload,
+  };
+}
+
+function verifyAuthToken(token: string): TokenPayload | null {
+  try {
+    const parts = token.split('.');
+    if (parts.length !== 3) return null;
+    const [headerPart, payloadPart, sigPart] = parts;
+    const expected = crypto
+      .createHmac('sha256', TOKEN_SECRET)
+      .update(`${headerPart}.${payloadPart}`)
+      .digest('base64url');
+    const a = Buffer.from(sigPart);
+    const b = Buffer.from(expected);
+    if (a.length !== b.length || !crypto.timingSafeEqual(a, b)) return null;
+    const payload = JSON.parse(Buffer.from(payloadPart, 'base64url').toString('utf8')) as TokenPayload;
+    if (!payload?.sub || !payload?.jti || revokedTokenIds.has(payload.jti)) return null;
+    if (payload.exp <= Math.floor(Date.now() / 1000)) return null;
+    return payload;
+  } catch {
+    return null;
+  }
+}
+
+app.post('/api/v1/auth/login', (req: Request, res: Response) => {
+  const body = req.body ?? {};
+  const username = typeof body.username === 'string' ? body.username.trim().toLowerCase() : '';
+  const passphrase = typeof body.passphrase === 'string' ? body.passphrase : '';
+  const mfaMethod = body.mfaMethod === 'WebAuthn' ? 'WebAuthn' : 'TOTP';
+  const mfaCode = typeof body.mfaCode === 'string' ? body.mfaCode.trim() : '';
+
+  if (!username || !(username in OPERATOR_ROLES)) {
+    res.status(401).json({ error: 'Unknown operator identity. Select one of the registered banking accounts.' });
+    return;
+  }
+  if (passphrase.trim().length < 6) {
+    res.status(401).json({ error: 'Enter a valid SSO passphrase (minimum 6 characters).' });
+    return;
+  }
+  if (runtimeConfig.security.mfaRequired) {
+    if (mfaMethod === 'TOTP' && !/^\d{6}$/.test(mfaCode)) {
+      res.status(401).json({ error: 'Enter a valid 6-digit MFA authenticator code.' });
+      return;
+    }
+    if (mfaMethod === 'WebAuthn' && !body.webauthnVerified) {
+      res.status(401).json({ error: 'Complete the hardware security key (WebAuthn) touch verification.' });
+      return;
+    }
+  }
+
+  const { token, expiresAt, payload } = signAuthToken(username);
+  appendAudit(username, 'OPERATOR_SIGNED_IN', 'AUTH_SESSION', payload.jti.slice(0, 8), 'ISO 27001 / NBE', `Authenticated via ${mfaMethod} MFA with ${runtimeConfig.jwt.expirationSeconds}s expiring session token.`);
+  res.json({
+    token,
+    subject: username,
+    roles: payload.roles,
+    expiresAt,
+    timeoutSeconds: runtimeConfig.jwt.expirationSeconds,
+    mfaMethod,
+  });
+});
+
+app.get('/api/v1/auth/me', (req: Request, res: Response) => {
+  const auth = req.header('authorization');
+  if (!auth || !auth.startsWith('Bearer ')) {
+    res.status(401).json({ error: 'Missing bearer token' });
+    return;
+  }
+  const verified = verifyAuthToken(auth.slice(7).trim());
+  if (!verified) {
+    res.status(401).json({ error: 'Session expired or revoked' });
+    return;
+  }
+  res.json({
+    subject: verified.sub,
+    roles: verified.roles,
+    expiresAt: new Date(verified.exp * 1000).toISOString(),
+  });
+});
+
+app.post('/api/v1/auth/logout', (req: Request, res: Response) => {
+  const auth = req.header('authorization');
+  let actor = getSubject(req, 'sara.approver');
+  if (auth && auth.startsWith('Bearer ')) {
+    const verified = verifyAuthToken(auth.slice(7).trim());
+    if (verified) {
+      revokedTokenIds.add(verified.jti);
+      actor = verified.sub;
+    }
+  }
+  appendAudit(actor, 'OPERATOR_SIGNED_OUT', 'AUTH_SESSION', actor, 'ISO 27001', `Operator signed out; session token revoked.`);
+  res.json({ loggedOut: true });
+});
+
+app.post('/api/v1/auth/mfa-verify', (req: Request, res: Response) => {
+  const actor = getSubject(req, 'sara.approver');
+  const body = req.body ?? {};
+  const method = body.method === 'WebAuthn' ? 'WebAuthn' : 'TOTP';
+  const code = typeof body.code === 'string' ? body.code.trim() : '';
+  const actionLabel = typeof body.actionLabel === 'string' ? body.actionLabel.trim().slice(0, 80) : 'High-risk action';
+
+  if (method === 'TOTP' && !/^\d{6}$/.test(code)) {
+    res.status(400).json({ error: 'Please enter a valid 6-digit verification code.' });
+    return;
+  }
+  if (method === 'WebAuthn' && !body.touched) {
+    res.status(400).json({ error: 'Security key confirmation is required.' });
+    return;
+  }
+  const verifiedUntil = nowIso(5 * 60_000);
+  appendAudit(actor, 'MFA_STEP_UP_VERIFIED', 'SECURITY_CONTROL', method, 'NBE / SWIFT CSP', `Step-up ${method} verified for: ${actionLabel}.`);
+  res.json({ verified: true, method, verifiedUntil });
+});
 
 // Snapshot export/restore for client localStorage backup
 app.get('/api/v1/state/export', (_req: Request, res: Response) => {
@@ -1392,6 +1552,119 @@ app.get('/api/v1/assets/:id', (req: Request, res: Response) => {
   res.json(asset);
 });
 
+app.put('/api/v1/assets/:id', (req: Request, res: Response) => {
+  const actor = requirePermission(req, res, 'assets:manage', 'sara.approver');
+  if (!actor) return;
+  const asset = assets.get(req.params.id as string);
+  if (!asset) {
+    res.status(404).json({ error: 'Asset not found' });
+    return;
+  }
+  const body = req.body ?? {};
+  if (typeof body.name === 'string' && body.name.trim()) asset.name = body.name.trim();
+  if (typeof body.hostname === 'string' && body.hostname.trim()) asset.hostname = body.hostname.trim();
+  if (typeof body.ip === 'string' && body.ip.trim()) asset.ip = body.ip.trim();
+  if (typeof body.protocol === 'string' && ALLOWED_PROTOCOLS.has(body.protocol.trim().toUpperCase())) {
+    asset.protocol = body.protocol.trim().toUpperCase();
+  }
+  if (body.environment === 'PROD' || body.environment === 'UAT' || body.environment === 'DR') {
+    asset.environment = body.environment;
+  }
+  if (['CRITICAL', 'HIGH', 'MEDIUM', 'LOW'].includes(body.criticality)) {
+    asset.criticality = body.criticality as Asset['criticality'];
+  }
+  if (typeof body.category === 'string' && body.category.trim()) asset.category = body.category.trim() as Asset['category'];
+  if (typeof body.ownerTeam === 'string' && body.ownerTeam.trim()) asset.ownerTeam = body.ownerTeam.trim();
+  if (typeof body.osVersion === 'string' && body.osVersion.trim()) asset.osVersion = body.osVersion.trim();
+  if (['Compliant', 'Attention', 'Non-Compliant'].includes(body.compliance)) {
+    asset.compliance = body.compliance as Asset['compliance'];
+  }
+  if (['Supported', 'EOSL Soon', 'Unsupported'].includes(body.eolStatus)) {
+    asset.eolStatus = body.eolStatus as Asset['eolStatus'];
+  }
+  if (Number.isInteger(Number(body.privilegedAccounts)) && Number(body.privilegedAccounts) >= 0) {
+    asset.privilegedAccounts = Number(body.privilegedAccounts);
+  }
+  bumpRevision();
+  appendAudit(actor, 'ASSET_UPDATED', 'ASSET', asset.id, 'ISO 27001', `Updated managed asset ${asset.name} (${asset.hostname}).`);
+  res.json(asset);
+});
+
+app.delete('/api/v1/assets/:id', (req: Request, res: Response) => {
+  const actor = requirePermission(req, res, 'assets:manage', 'sara.approver');
+  if (!actor) return;
+  const asset = assets.get(req.params.id as string);
+  if (!asset) {
+    res.status(404).json({ error: 'Asset not found' });
+    return;
+  }
+  assets.delete(asset.id);
+  bumpRevision();
+  appendAudit(actor, 'ASSET_DELETED', 'ASSET', asset.id, 'ISO 27001', `Removed managed asset ${asset.name} (${asset.hostname}).`);
+  res.json({ deleted: true, id: asset.id });
+});
+
+app.post('/api/v1/assets/bulk-compliance', (req: Request, res: Response) => {
+  const actor = requirePermission(req, res, 'assets:manage', 'sara.approver');
+  if (!actor) return;
+  const ids = Array.isArray(req.body?.ids) ? req.body.ids.filter((x: unknown): x is string => typeof x === 'string') : [];
+  const compliance = req.body?.compliance as Asset['compliance'];
+  if (ids.length === 0 || !['Compliant', 'Attention', 'Non-Compliant'].includes(compliance)) {
+    res.status(400).json({ error: 'ids array and valid compliance status are required' });
+    return;
+  }
+  let updated = 0;
+  for (const id of ids) {
+    const asset = assets.get(id);
+    if (asset) {
+      asset.compliance = compliance;
+      asset.lastScanned = 'Just now';
+      updated += 1;
+    }
+  }
+  bumpRevision();
+  appendAudit(actor, 'ASSETS_BULK_UPDATED', 'ASSET', `${updated}-assets`, 'ISO 27001 / NBE', `Bulk updated ${updated} assets to compliance status: ${compliance}.`);
+  res.json({ updated });
+});
+
+app.post('/api/v1/assets/bulk-import', (req: Request, res: Response) => {
+  const actor = requirePermission(req, res, 'assets:manage', 'sara.approver');
+  if (!actor) return;
+  const rows = Array.isArray(req.body?.rows) ? req.body.rows.slice(0, 100) : [];
+  if (rows.length === 0) {
+    res.status(400).json({ error: 'No asset rows supplied for import.' });
+    return;
+  }
+  const imported: Asset[] = [];
+  for (const row of rows) {
+    const name = typeof row?.name === 'string' ? row.name.trim() : '';
+    const hostname = typeof row?.hostname === 'string' ? row.hostname.trim() : '';
+    const protocol = typeof row?.protocol === 'string' ? row.protocol.trim().toUpperCase() : 'SSH';
+    if (!name || !hostname || !ALLOWED_PROTOCOLS.has(protocol)) continue;
+    const asset: Asset = {
+      id: `ast-${crypto.randomUUID().slice(0, 8)}`,
+      name,
+      hostname,
+      ip: typeof row?.ip === 'string' && row.ip.trim() ? row.ip.trim() : '10.10.0.100',
+      category: (typeof row?.category === 'string' && row.category.trim() ? row.category.trim() : 'Infrastructure') as Asset['category'],
+      protocol,
+      environment: (row?.environment === 'UAT' || row?.environment === 'DR' ? row.environment : 'PROD') as Asset['environment'],
+      criticality: (['CRITICAL', 'HIGH', 'MEDIUM', 'LOW'].includes(row?.criticality) ? row.criticality : 'HIGH') as Asset['criticality'],
+      ownerTeam: typeof row?.ownerTeam === 'string' && row.ownerTeam.trim() ? row.ownerTeam.trim() : 'Infra Operations',
+      osVersion: typeof row?.osVersion === 'string' && row.osVersion.trim() ? row.osVersion.trim() : 'RHEL 9.4',
+      compliance: 'Compliant',
+      eolStatus: 'Supported',
+      privilegedAccounts: Math.max(1, Number.parseInt(String(row?.privilegedAccounts ?? 1), 10) || 1),
+      lastScanned: 'Just imported',
+    };
+    assets.set(asset.id, asset);
+    imported.push(asset);
+  }
+  bumpRevision();
+  appendAudit(actor, 'ASSETS_CSV_IMPORTED', 'ASSET', `${imported.length}-assets`, 'ISO 27001', `Imported ${imported.length} banking assets via CSV batch.`);
+  res.status(201).json({ importedCount: imported.length, imported });
+});
+
 // Users & Identity
 app.get('/api/v1/users', (_req: Request, res: Response) => {
   res.json(Array.from(users.values()));
@@ -1454,6 +1727,102 @@ app.post('/api/v1/users/:id/status', (req: Request, res: Response) => {
   bumpRevision();
   appendAudit(actor, 'USER_STATUS_CHANGED', 'IDENTITY', user.username, 'ISO 27001', `Updated ${user.username} lifecycle status to ${nextStatus}.`);
   res.json(user);
+});
+
+app.put('/api/v1/users/:id', (req: Request, res: Response) => {
+  const actor = requirePermission(req, res, 'users:manage', 'sara.approver');
+  if (!actor) return;
+  const user = users.get(req.params.id as string);
+  if (!user) {
+    res.status(404).json({ error: 'User not found' });
+    return;
+  }
+  const body = req.body ?? {};
+  if (typeof body.fullName === 'string' && body.fullName.trim()) user.fullName = body.fullName.trim();
+  if (typeof body.email === 'string' && body.email.trim()) user.email = body.email.trim();
+  if (typeof body.department === 'string' && body.department.trim()) user.department = body.department.trim();
+  if (typeof body.branch === 'string' && body.branch.trim()) user.branch = body.branch.trim();
+  if (Array.isArray(body.roles) && body.roles.length > 0) {
+    user.roles = body.roles.filter((r: unknown): r is string => typeof r === 'string' && r.trim().length > 0);
+  }
+  if (['WebAuthn', 'TOTP', 'FIDO2 + TOTP', 'Bypass Risk'].includes(body.mfaMethod)) {
+    user.mfaMethod = body.mfaMethod as PamUser['mfaMethod'];
+  }
+  if (['Active', 'Dormant', 'Disabled', 'Temporary'].includes(body.status)) {
+    user.status = body.status as PamUser['status'];
+  }
+  if (typeof body.recertified === 'boolean') user.recertified = body.recertified;
+  bumpRevision();
+  appendAudit(actor, 'USER_UPDATED', 'IDENTITY', user.username, 'ISO 27001', `Updated identity attributes and roles for ${user.username}.`);
+  res.json(user);
+});
+
+app.post('/api/v1/users/bulk-status', (req: Request, res: Response) => {
+  const actor = requirePermission(req, res, 'users:manage', 'sara.approver');
+  if (!actor) return;
+  const ids = Array.isArray(req.body?.ids) ? req.body.ids.filter((x: unknown): x is string => typeof x === 'string') : [];
+  if (ids.length === 0) {
+    res.status(400).json({ error: 'ids array is required' });
+    return;
+  }
+  const nextStatus = req.body?.status as PamUser['status'] | undefined;
+  const certify = Boolean(req.body?.recertified);
+  let updated = 0;
+  for (const id of ids) {
+    const user = users.get(id);
+    if (!user) continue;
+    if (nextStatus && ['Active', 'Dormant', 'Disabled', 'Temporary'].includes(nextStatus)) {
+      user.status = nextStatus;
+    }
+    if (certify) {
+      user.recertified = true;
+      if (user.status === 'Dormant') user.status = 'Active';
+    }
+    updated += 1;
+  }
+  bumpRevision();
+  appendAudit(actor, 'USERS_BULK_UPDATED', 'IDENTITY', `${updated}-users`, 'NBE / INSA', `Bulk updated ${updated} privileged identities (${certify ? 'recertified' : nextStatus || 'modified'}).`);
+  res.json({ updated });
+});
+
+app.post('/api/v1/users/bulk-import', (req: Request, res: Response) => {
+  const actor = requirePermission(req, res, 'users:manage', 'sara.approver');
+  if (!actor) return;
+  const rows = Array.isArray(req.body?.rows) ? req.body.rows.slice(0, 100) : [];
+  if (rows.length === 0) {
+    res.status(400).json({ error: 'No user rows supplied for import.' });
+    return;
+  }
+  const imported: PamUser[] = [];
+  for (const row of rows) {
+    const fullName = typeof row?.fullName === 'string' ? row.fullName.trim() : '';
+    const username = typeof row?.username === 'string' ? row.username.trim() : '';
+    const email = typeof row?.email === 'string' ? row.email.trim() : '';
+    if (!fullName || !username || !email) continue;
+    const roleStr = typeof row?.role === 'string' && row.role.trim() ? row.role.trim() : 'Access Requester';
+    const mfaMethod = (['WebAuthn', 'TOTP', 'FIDO2 + TOTP'].includes(row?.mfaMethod) ? row.mfaMethod : 'WebAuthn') as PamUser['mfaMethod'];
+    const user: PamUser = {
+      id: `usr-${crypto.randomUUID().slice(0, 6)}`,
+      username,
+      fullName,
+      email,
+      department: typeof row?.department === 'string' && row.department.trim() ? row.department.trim() : 'IT Operations',
+      branch: typeof row?.branch === 'string' && row.branch.trim() ? row.branch.trim() : 'HQ — Addis Ababa',
+      roles: [roleStr, 'Access Requester'],
+      source: 'Keycloak SSO',
+      mfaMethod,
+      status: 'Active',
+      riskScore: 12,
+      lastLogin: 'Never',
+      createdAt: new Date().toISOString().slice(0, 10),
+      recertified: true,
+    };
+    users.set(user.id, user);
+    imported.push(user);
+  }
+  bumpRevision();
+  appendAudit(actor, 'USERS_CSV_IMPORTED', 'IDENTITY', `${imported.length}-users`, 'ISO 27001', `Imported ${imported.length} privileged identities via CSV batch.`);
+  res.status(201).json({ importedCount: imported.length, imported });
 });
 
 // Vault

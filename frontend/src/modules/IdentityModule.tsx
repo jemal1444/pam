@@ -1,12 +1,19 @@
-import { useState } from 'react';
-import { Plus, Search, ShieldCheck, UserCheck, UserX } from 'lucide-react';
+import { useMemo, useState } from 'react';
+import { Download, Pencil, Plus, Search, ShieldCheck, Upload, UserCheck, UserX } from 'lucide-react';
 import { KpiTile, ModalShell, Panel, PanelHeader, StatusText, TabStrip } from '../components/ui';
 import { apiFetch } from '../api';
 import { canPerform, permissionDeniedReason } from '../rbac';
 import { BANKING_ROLES } from '../types';
+import { downloadCsvFile, parseCsvObjects } from '../utils/csv';
 import type { PamUser } from '../types';
 
 type IdTab = 'users' | 'roles' | 'sso' | 'recertification';
+
+const SAMPLE_USERS_CSV = [
+  'fullName,username,email,department,branch,role,mfaMethod',
+  'Kebede Alemu,kebede.net,kebede.alemu@bank.local,Network Security,HQ — Addis Ababa,Network Administrator,WebAuthn',
+  'Meron Bekele,meron.dba,meron.bekele@bank.local,Database Ops,DC1 — Addis Ababa,Database Administrator,FIDO2 + TOTP',
+].join('\n');
 
 export function IdentityModule({
   users,
@@ -25,15 +32,21 @@ export function IdentityModule({
   const [tab, setTab] = useState<IdTab>('users');
   const [search, setSearch] = useState('');
   const [statusFilter, setStatusFilter] = useState('ALL');
-  const [openCreate, setOpenCreate] = useState(false);
+  const [selectedIds, setSelectedIds] = useState<Set<string>>(new Set());
 
+  const [formOpen, setFormOpen] = useState(false);
+  const [editingId, setEditingId] = useState<string | null>(null);
   const [fullName, setFullName] = useState('');
   const [username, setUsername] = useState('');
   const [email, setEmail] = useState('');
   const [department, setDepartment] = useState('Core Banking');
   const [branch, setBranch] = useState('HQ — Addis Ababa');
   const [role, setRole] = useState('CBS Administrator');
-  const [mfaMethod, setMfaMethod] = useState<'WebAuthn' | 'TOTP' | 'FIDO2 + TOTP'>('WebAuthn');
+  const [mfaMethod, setMfaMethod] = useState<PamUser['mfaMethod']>('WebAuthn');
+  const [status, setStatus] = useState<PamUser['status']>('Active');
+
+  const [importOpen, setImportOpen] = useState(false);
+  const [csvText, setCsvText] = useState(SAMPLE_USERS_CSV);
 
   const filtered = users.filter((u) => {
     const q = search.toLowerCase();
@@ -46,42 +59,144 @@ export function IdentityModule({
     return matchText && matchStatus;
   });
 
-  async function handleCreateUser(e: React.FormEvent) {
+  const parsedImport = useMemo(() => parseCsvObjects(csvText), [csvText]);
+  const allSelected = filtered.length > 0 && filtered.every((u) => selectedIds.has(u.id));
+
+  function toggleSelectAll() {
+    setSelectedIds((prev) => {
+      const next = new Set(prev);
+      if (allSelected) filtered.forEach((u) => next.delete(u.id));
+      else filtered.forEach((u) => next.add(u.id));
+      return next;
+    });
+  }
+
+  function toggleSelect(id: string) {
+    setSelectedIds((prev) => {
+      const next = new Set(prev);
+      if (next.has(id)) next.delete(id);
+      else next.add(id);
+      return next;
+    });
+  }
+
+  function openCreateModal() {
+    setEditingId(null);
+    setFullName('');
+    setUsername('');
+    setEmail('');
+    setDepartment('Core Banking');
+    setBranch('HQ — Addis Ababa');
+    setRole('CBS Administrator');
+    setMfaMethod('WebAuthn');
+    setStatus('Active');
+    setFormOpen(true);
+  }
+
+  function openEditModal(u: PamUser) {
+    setEditingId(u.id);
+    setFullName(u.fullName);
+    setUsername(u.username);
+    setEmail(u.email);
+    setDepartment(u.department);
+    setBranch(u.branch);
+    setRole(u.roles[0] || 'Access Requester');
+    setMfaMethod(u.mfaMethod);
+    setStatus(u.status);
+    setFormOpen(true);
+  }
+
+  async function handleSaveUser(e: React.FormEvent) {
     e.preventDefault();
     try {
-      await apiFetch('/api/v1/users', {
-        method: 'POST',
-        body: JSON.stringify({
-          fullName,
-          username,
-          email,
-          department,
-          branch,
-          roles: [role, 'Access Requester'],
-          mfaMethod,
-        }),
-      });
-      setOpenCreate(false);
-      setFullName('');
-      setUsername('');
-      setEmail('');
+      if (editingId) {
+        await apiFetch(`/api/v1/users/${editingId}`, {
+          method: 'PUT',
+          body: JSON.stringify({
+            fullName,
+            email,
+            department,
+            branch,
+            roles: [role, 'Access Requester'].filter((v, i, arr) => arr.indexOf(v) === i),
+            mfaMethod,
+            status,
+          }),
+        });
+        onNotify(`Updated identity ${username}.`, 'success');
+      } else {
+        await apiFetch('/api/v1/users', {
+          method: 'POST',
+          body: JSON.stringify({
+            fullName,
+            username,
+            email,
+            department,
+            branch,
+            roles: [role, 'Access Requester'],
+            mfaMethod,
+          }),
+        });
+        onNotify(`Provisioned privileged identity ${username}.`, 'success');
+      }
+      setFormOpen(false);
       await onRefresh();
-      onNotify(`Provisioned privileged identity ${username}.`, 'success');
     } catch (err) {
-      onNotify(err instanceof Error ? err.message : 'Failed to create user', 'error');
+      onNotify(err instanceof Error ? err.message : 'Failed to save user', 'error');
     }
   }
 
-  async function handleStatusChange(user: PamUser, status: PamUser['status']) {
+  async function handleStatusChange(user: PamUser, nextStatus: PamUser['status']) {
     try {
       await apiFetch(`/api/v1/users/${user.id}/status`, {
         method: 'POST',
-        body: JSON.stringify({ status }),
+        body: JSON.stringify({ status: nextStatus }),
       });
       await onRefresh();
-      onNotify(`Updated ${user.username} status to ${status}.`, 'success');
+      onNotify(`Updated ${user.username} status to ${nextStatus}.`, 'success');
     } catch (err) {
       onNotify(err instanceof Error ? err.message : 'Status update failed', 'error');
+    }
+  }
+
+  async function handleBulkAction(payload: { status?: PamUser['status']; recertified?: boolean }, label: string) {
+    const ids = Array.from(selectedIds);
+    if (ids.length === 0) return;
+    try {
+      const res = await apiFetch<{ updated: number }>('/api/v1/users/bulk-status', {
+        method: 'POST',
+        body: JSON.stringify({ ids, ...payload }),
+      });
+      setSelectedIds(new Set());
+      await onRefresh();
+      onNotify(`${label}: updated ${res.updated} identities.`, 'success');
+    } catch (err) {
+      onNotify(err instanceof Error ? err.message : 'Bulk update failed', 'error');
+    }
+  }
+
+  function handleExportCsv(onlySelected: boolean) {
+    const list = onlySelected ? users.filter((u) => selectedIds.has(u.id)) : filtered;
+    downloadCsvFile(
+      `bank-pam-identities-${new Date().toISOString().slice(0, 10)}.csv`,
+      ['FullName', 'Username', 'Email', 'Department', 'Branch', 'Roles', 'MFA', 'Status', 'RiskScore', 'Recertified'],
+      list.map((u) => [u.fullName, u.username, u.email, u.department, u.branch, u.roles.join(' | '), u.mfaMethod, u.status, u.riskScore, u.recertified ? 'Yes' : 'No']),
+    );
+    onNotify(`Exported ${list.length} identities to CSV.`, 'success');
+  }
+
+  async function handleImportCsv(e: React.FormEvent) {
+    e.preventDefault();
+    if (parsedImport.length === 0) return;
+    try {
+      const res = await apiFetch<{ importedCount: number }>('/api/v1/users/bulk-import', {
+        method: 'POST',
+        body: JSON.stringify({ rows: parsedImport }),
+      });
+      setImportOpen(false);
+      await onRefresh();
+      onNotify(`Imported ${res.importedCount} identities from CSV.`, 'success');
+    } catch (err) {
+      onNotify(err instanceof Error ? err.message : 'CSV import failed', 'error');
     }
   }
 
@@ -98,18 +213,35 @@ export function IdentityModule({
             { id: 'recertification', label: 'Recertification', count: users.filter((u) => !u.recertified).length },
           ]}
         />
-        <button
-          type="button"
-          disabled={!canManage}
-          title={canManage ? 'Register privileged identity' : permissionDeniedReason(currentOperator, 'users:manage')}
-          onClick={() => setOpenCreate(true)}
-          className="px-3.5 py-2 text-xs font-medium bg-blue-600 hover:bg-blue-500 disabled:opacity-40 disabled:cursor-not-allowed text-white rounded-lg inline-flex items-center gap-1.5 cursor-pointer whitespace-nowrap"
-        >
-          <Plus size={14} /> New Identity
-        </button>
+        <div className="flex flex-wrap items-center gap-2">
+          <button
+            type="button"
+            onClick={() => handleExportCsv(false)}
+            className="px-3 py-2 text-xs font-medium bg-[#18253d] hover:bg-[#223456] border border-[#283d63] text-slate-200 rounded-lg inline-flex items-center gap-1.5 cursor-pointer"
+          >
+            <Download size={13} /> Export CSV
+          </button>
+          <button
+            type="button"
+            disabled={!canManage}
+            title={canManage ? 'Import identities via CSV' : permissionDeniedReason(currentOperator, 'users:manage')}
+            onClick={() => setImportOpen(true)}
+            className="px-3 py-2 text-xs font-medium bg-[#18253d] hover:bg-[#223456] border border-[#283d63] text-slate-100 rounded-lg inline-flex items-center gap-1.5 cursor-pointer disabled:opacity-40 disabled:cursor-not-allowed"
+          >
+            <Upload size={13} /> Import CSV
+          </button>
+          <button
+            type="button"
+            disabled={!canManage}
+            title={canManage ? 'Register privileged identity' : permissionDeniedReason(currentOperator, 'users:manage')}
+            onClick={openCreateModal}
+            className="px-3.5 py-2 text-xs font-medium bg-blue-600 hover:bg-blue-500 disabled:opacity-40 disabled:cursor-not-allowed text-white rounded-lg inline-flex items-center gap-1.5 cursor-pointer whitespace-nowrap"
+          >
+            <Plus size={14} /> New Identity
+          </button>
+        </div>
       </div>
 
-      {/* KPI Strip (MaestroHub-inspired) */}
       <div className="grid grid-cols-2 lg:grid-cols-4 gap-3.5">
         <KpiTile label="Total Privileged Users" value={users.length} meta={`${users.filter((u) => u.status === 'Active').length} active accounts`} />
         <KpiTile label="Dormant Accounts" value={users.filter((u) => u.status === 'Dormant').length} meta="90+ days inactive" tone="warn" />
@@ -141,65 +273,111 @@ export function IdentityModule({
               <option value="DISABLED">Disabled</option>
             </select>
           </div>
+
+          {selectedIds.size > 0 && (
+            <div className="px-5 py-2.5 bg-[#121e35] border-b border-[#24395f] flex flex-wrap items-center justify-between gap-3 text-xs">
+              <span className="text-blue-200 font-medium font-mono tabular-nums">{selectedIds.size} selected</span>
+              <div className="flex flex-wrap items-center gap-2">
+                <button
+                  type="button"
+                  disabled={!canManage}
+                  onClick={() => handleBulkAction({ recertified: true }, 'Bulk recertify')}
+                  className="px-2.5 py-1 bg-emerald-600/20 hover:bg-emerald-600/35 border border-emerald-700 text-emerald-300 rounded-md inline-flex items-center gap-1 cursor-pointer disabled:opacity-35"
+                >
+                  <ShieldCheck size={12} /> Certify Selected
+                </button>
+                <button
+                  type="button"
+                  disabled={!canManage}
+                  onClick={() => handleBulkAction({ status: 'Disabled' }, 'Bulk disable')}
+                  className="px-2.5 py-1 bg-rose-600/20 hover:bg-rose-600/35 border border-rose-700 text-rose-300 rounded-md cursor-pointer disabled:opacity-35"
+                >
+                  Disable Selected
+                </button>
+                <button
+                  type="button"
+                  onClick={() => handleExportCsv(true)}
+                  className="px-2.5 py-1 bg-[#1b2b4a] hover:bg-[#23375e] border border-[#2c4470] text-slate-200 rounded-md cursor-pointer"
+                >
+                  Export Selected
+                </button>
+                <button type="button" onClick={() => setSelectedIds(new Set())} className="px-2 py-1 text-slate-400 hover:text-white cursor-pointer">
+                  Clear
+                </button>
+              </div>
+            </div>
+          )}
+
           <div className="overflow-x-auto">
             <table className="w-full text-left text-xs">
               <thead className="text-[11px] text-slate-400 border-b border-[#172338] bg-[#0c1220]">
                 <tr>
-                  <th className="py-2.5 px-4 font-medium">User</th>
-                  <th className="py-2.5 px-4 font-medium">Department / Branch</th>
-                  <th className="py-2.5 px-4 font-medium">Assigned Roles</th>
-                  <th className="py-2.5 px-4 font-medium">Source & MFA</th>
-                  <th className="py-2.5 px-4 font-medium text-right">Risk</th>
-                  <th className="py-2.5 px-4 font-medium">Status</th>
+                  <th className="py-2.5 pl-4 pr-2 w-8">
+                    <input type="checkbox" checked={allSelected} onChange={toggleSelectAll} className="accent-blue-500 cursor-pointer" aria-label="Select all users" />
+                  </th>
+                  <th className="py-2.5 px-3 font-medium">User</th>
+                  <th className="py-2.5 px-3 font-medium">Department / Branch</th>
+                  <th className="py-2.5 px-3 font-medium">Assigned Roles</th>
+                  <th className="py-2.5 px-3 font-medium">Source & MFA</th>
+                  <th className="py-2.5 px-3 font-medium text-right">Risk</th>
+                  <th className="py-2.5 px-3 font-medium">Status</th>
                   <th className="py-2.5 px-4 font-medium text-right">Actions</th>
                 </tr>
               </thead>
               <tbody className="divide-y divide-[#172338]">
                 {filtered.map((user) => (
                   <tr key={user.id} onClick={() => onInspect(user)} className="hover:bg-[#131d30] cursor-pointer">
-                    <td className="py-3 px-4">
+                    <td className="py-3 pl-4 pr-2" onClick={(e) => e.stopPropagation()}>
+                      <input type="checkbox" checked={selectedIds.has(user.id)} onChange={() => toggleSelect(user.id)} className="accent-blue-500 cursor-pointer" aria-label={`Select ${user.username}`} />
+                    </td>
+                    <td className="py-3 px-3">
                       <div className="font-medium text-slate-100">{user.fullName}</div>
                       <div className="text-[11px] font-mono text-slate-400">{user.username} · {user.email}</div>
                     </td>
-                    <td className="py-3 px-4">
+                    <td className="py-3 px-3">
                       <div className="text-slate-200">{user.department}</div>
                       <div className="text-[11px] text-slate-400">{user.branch}</div>
                     </td>
-                    <td className="py-3 px-4 text-slate-300 max-w-[220px]">
-                      {user.roles.join(' · ')}
-                    </td>
-                    <td className="py-3 px-4">
+                    <td className="py-3 px-3 text-slate-300 max-w-[200px]">{user.roles.join(' · ')}</td>
+                    <td className="py-3 px-3">
                       <div className="text-slate-300">{user.source}</div>
-                      <div className={`text-[11px] ${user.mfaMethod === 'Bypass Risk' ? 'text-rose-400 font-medium' : 'text-slate-400'}`}>
-                        {user.mfaMethod}
-                      </div>
+                      <div className={`text-[11px] ${user.mfaMethod === 'Bypass Risk' ? 'text-rose-400 font-medium' : 'text-slate-400'}`}>{user.mfaMethod}</div>
                     </td>
-                    <td className={`py-3 px-4 text-right font-mono tabular-nums font-semibold ${user.riskScore >= 75 ? 'text-rose-400' : user.riskScore >= 45 ? 'text-amber-400' : 'text-emerald-400'}`}>
-                      {user.riskScore}
-                    </td>
-                    <td className="py-3 px-4"><StatusText status={user.status} /></td>
+                    <td className={`py-3 px-3 text-right font-mono tabular-nums font-semibold ${user.riskScore >= 75 ? 'text-rose-400' : user.riskScore >= 45 ? 'text-amber-400' : 'text-emerald-400'}`}>{user.riskScore}</td>
+                    <td className="py-3 px-3"><StatusText status={user.status} /></td>
                     <td className="py-3 px-4 text-right whitespace-nowrap" onClick={(e) => e.stopPropagation()}>
-                      {user.status === 'Active' ? (
+                      <div className="inline-flex items-center gap-2">
                         <button
                           type="button"
                           disabled={!canManage}
-                          title={canManage ? 'Disable identity' : permissionDeniedReason(currentOperator, 'users:manage')}
-                          onClick={() => handleStatusChange(user, 'Disabled')}
-                          className="text-xs text-rose-400 hover:text-rose-300 disabled:opacity-35 disabled:cursor-not-allowed inline-flex items-center gap-1 cursor-pointer"
+                          title={canManage ? 'Edit identity' : permissionDeniedReason(currentOperator, 'users:manage')}
+                          onClick={() => openEditModal(user)}
+                          className="p-1.5 text-slate-300 hover:text-white bg-[#131d33] border border-[#223354] rounded-md cursor-pointer disabled:opacity-35"
                         >
-                          <UserX size={13} /> Disable
+                          <Pencil size={12} />
                         </button>
-                      ) : (
-                        <button
-                          type="button"
-                          disabled={!canManage}
-                          title={canManage ? 'Activate identity' : permissionDeniedReason(currentOperator, 'users:manage')}
-                          onClick={() => handleStatusChange(user, 'Active')}
-                          className="text-xs text-emerald-400 hover:text-emerald-300 disabled:opacity-35 disabled:cursor-not-allowed inline-flex items-center gap-1 cursor-pointer"
-                        >
-                          <UserCheck size={13} /> Activate
-                        </button>
-                      )}
+                        {user.status === 'Active' ? (
+                          <button
+                            type="button"
+                            disabled={!canManage}
+                            title={canManage ? 'Disable identity' : permissionDeniedReason(currentOperator, 'users:manage')}
+                            onClick={() => handleStatusChange(user, 'Disabled')}
+                            className="text-xs text-rose-400 hover:text-rose-300 disabled:opacity-35 inline-flex items-center gap-1 cursor-pointer"
+                          >
+                            <UserX size={13} /> Disable
+                          </button>
+                        ) : (
+                          <button
+                            type="button"
+                            disabled={!canManage}
+                            title={canManage ? 'Activate identity' : permissionDeniedReason(currentOperator, 'users:manage')}
+                            onClick={() => handleStatusChange(user, 'Active')}
+                            className="text-xs text-emerald-400 hover:text-emerald-300 disabled:opacity-35 inline-flex items-center gap-1 cursor-pointer"
+                          >
+                            <UserCheck size={13} /> Activate
+                          </button>
+                        )}
+                      </div>
                     </td>
                   </tr>
                 ))}
@@ -274,7 +452,7 @@ export function IdentityModule({
                       disabled={!canManage}
                       title={canManage ? 'Certify privileged identity' : permissionDeniedReason(currentOperator, 'users:manage')}
                       onClick={() => handleStatusChange(user, 'Active')}
-                      className="px-3 py-1.5 text-xs bg-emerald-600/20 hover:bg-emerald-600/30 border border-emerald-700 text-emerald-300 rounded-md inline-flex items-center gap-1 cursor-pointer disabled:opacity-35 disabled:cursor-not-allowed"
+                      className="px-3 py-1.5 text-xs bg-emerald-600/20 hover:bg-emerald-600/30 border border-emerald-700 text-emerald-300 rounded-md inline-flex items-center gap-1 cursor-pointer disabled:opacity-35"
                     >
                       <ShieldCheck size={13} /> Certify Now
                     </button>
@@ -286,8 +464,14 @@ export function IdentityModule({
         </Panel>
       )}
 
-      <ModalShell open={openCreate} title="Register Privileged Identity" subtitle="Provisions identity record into Keycloak SSO & logs immutable audit event." onClose={() => setOpenCreate(false)}>
-        <form onSubmit={handleCreateUser} className="space-y-3.5 text-xs">
+      {/* Create / Edit Identity Modal */}
+      <ModalShell
+        open={formOpen}
+        title={editingId ? 'Edit Privileged Identity' : 'Register Privileged Identity'}
+        subtitle="Provisions or updates identity record and records an immutable audit event."
+        onClose={() => setFormOpen(false)}
+      >
+        <form onSubmit={handleSaveUser} className="space-y-3.5 text-xs">
           <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
             <label className="block">
               <span className="text-slate-400 block mb-1">Full Name</span>
@@ -295,7 +479,7 @@ export function IdentityModule({
             </label>
             <label className="block">
               <span className="text-slate-400 block mb-1">Username</span>
-              <input required value={username} onChange={(e) => setUsername(e.target.value)} placeholder="e.g. kebede.net" className="w-full px-3 py-2 bg-[#0b111e] border border-[#1e2d48] rounded-lg text-slate-100 font-mono" />
+              <input required disabled={Boolean(editingId)} value={username} onChange={(e) => setUsername(e.target.value)} placeholder="e.g. kebede.net" className="w-full px-3 py-2 bg-[#0b111e] border border-[#1e2d48] rounded-lg text-slate-100 font-mono disabled:opacity-60" />
             </label>
           </div>
           <label className="block">
@@ -323,16 +507,80 @@ export function IdentityModule({
             </label>
             <label className="block">
               <span className="text-slate-400 block mb-1">MFA Method</span>
-              <select value={mfaMethod} onChange={(e) => setMfaMethod(e.target.value as 'WebAuthn' | 'TOTP' | 'FIDO2 + TOTP')} className="w-full px-3 py-2 bg-[#0b111e] border border-[#1e2d48] rounded-lg text-slate-100">
+              <select value={mfaMethod} onChange={(e) => setMfaMethod(e.target.value as PamUser['mfaMethod'])} className="w-full px-3 py-2 bg-[#0b111e] border border-[#1e2d48] rounded-lg text-slate-100">
                 <option value="WebAuthn">WebAuthn</option>
                 <option value="FIDO2 + TOTP">FIDO2 + TOTP</option>
                 <option value="TOTP">TOTP</option>
+                {editingId && <option value="Bypass Risk">Bypass Risk</option>}
               </select>
             </label>
           </div>
+          {editingId && (
+            <label className="block">
+              <span className="text-slate-400 block mb-1">Lifecycle Status</span>
+              <select value={status} onChange={(e) => setStatus(e.target.value as PamUser['status'])} className="w-full px-3 py-2 bg-[#0b111e] border border-[#1e2d48] rounded-lg text-slate-100">
+                <option value="Active">Active</option>
+                <option value="Dormant">Dormant</option>
+                <option value="Temporary">Temporary</option>
+                <option value="Disabled">Disabled</option>
+              </select>
+            </label>
+          )}
           <div className="flex justify-end gap-2 pt-2">
-            <button type="button" onClick={() => setOpenCreate(false)} className="px-4 py-2 text-xs text-slate-300 border border-[#1e2d48] rounded-lg cursor-pointer">Cancel</button>
-            <button type="submit" className="px-4 py-2 text-xs font-medium bg-blue-600 hover:bg-blue-500 text-white rounded-lg cursor-pointer">Create Identity</button>
+            <button type="button" onClick={() => setFormOpen(false)} className="px-4 py-2 text-xs text-slate-300 border border-[#1e2d48] rounded-lg cursor-pointer">Cancel</button>
+            <button type="submit" className="px-4 py-2 text-xs font-medium bg-blue-600 hover:bg-blue-500 text-white rounded-lg cursor-pointer">
+              {editingId ? 'Save Changes' : 'Create Identity'}
+            </button>
+          </div>
+        </form>
+      </ModalShell>
+
+      {/* CSV Bulk Import Modal */}
+      <ModalShell
+        open={importOpen}
+        title="Bulk Import Privileged Identities (CSV)"
+        subtitle="Upload a CSV file or paste rows below. Required columns: fullName, username, email."
+        onClose={() => setImportOpen(false)}
+      >
+        <form onSubmit={handleImportCsv} className="space-y-3.5 text-xs">
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <input
+              type="file"
+              accept=".csv,text/csv"
+              onChange={(e) => {
+                const file = e.target.files?.[0];
+                if (file) file.text().then(setCsvText).catch(() => onNotify('Could not read CSV file.', 'error'));
+              }}
+              className="text-[11px] text-slate-300 file:mr-2.5 file:px-2.5 file:py-1.5 file:rounded-md file:border file:border-[#243657] file:bg-[#131d33] file:text-slate-200 file:cursor-pointer"
+            />
+            <button
+              type="button"
+              onClick={() =>
+                downloadCsvFile(
+                  'bank-pam-users-template.csv',
+                  ['fullName', 'username', 'email', 'department', 'branch', 'role', 'mfaMethod'],
+                  [['Kebede Alemu', 'kebede.net', 'kebede.alemu@bank.local', 'Network Security', 'HQ — Addis Ababa', 'Network Administrator', 'WebAuthn']],
+                )
+              }
+              className="text-blue-400 hover:text-blue-300 cursor-pointer"
+            >
+              Download Template
+            </button>
+          </div>
+          <textarea
+            rows={5}
+            value={csvText}
+            onChange={(e) => setCsvText(e.target.value)}
+            className="w-full px-3 py-2 bg-[#070b14] border border-[#1e2d48] rounded-lg text-slate-100 font-mono text-[11px]"
+          />
+          <div className="text-[11px] text-slate-400">
+            Preview: <span className="font-mono text-emerald-400">{parsedImport.length}</span> row(s) ready to import
+          </div>
+          <div className="flex justify-end gap-2 pt-2">
+            <button type="button" onClick={() => setImportOpen(false)} className="px-4 py-2 text-xs text-slate-300 border border-[#1e2d48] rounded-lg cursor-pointer">Cancel</button>
+            <button type="submit" disabled={parsedImport.length === 0} className="px-4 py-2 text-xs font-medium bg-blue-600 hover:bg-blue-500 disabled:opacity-40 text-white rounded-lg cursor-pointer">
+              Import {parsedImport.length} Identities
+            </button>
           </div>
         </form>
       </ModalShell>

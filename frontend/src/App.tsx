@@ -4,11 +4,13 @@ import {
   BrainCircuit,
   Building2,
   ClipboardCheck,
+  Clock,
   Database,
   FileCheck2,
   Globe,
   KeyRound,
   Landmark,
+  LogOut,
   Menu,
   MonitorPlay,
   Network,
@@ -22,12 +24,15 @@ import {
   X,
 } from 'lucide-react';
 import type { LucideIcon } from 'lucide-react';
-import { apiFetch, setApiOperator } from './api';
+import { apiFetch, setApiOperator, setApiToken } from './api';
 import { DetailDrawer, StatusText, ToastBanner } from './components/ui';
 import { CommandPalette } from './components/CommandPalette';
 import type { PaletteEntity } from './components/CommandPalette';
 import { AlertCenter } from './components/AlertCenter';
 import { SessionSimulatorModal } from './components/SessionSimulatorModal';
+import { LoginScreen } from './components/LoginScreen';
+import type { AuthSession } from './components/LoginScreen';
+import { MfaStepUpModal } from './components/MfaStepUpModal';
 import { canPerform, getOperatorRoles, OPERATOR_SUMMARIES, permissionDeniedReason } from './rbac';
 import {
   clearLocalBackup,
@@ -152,7 +157,24 @@ const MODULE_TITLES: Record<ModuleId, { title: string; subtitle: string }> = {
   operations: { title: 'Operations, HA & DR', subtitle: 'Multi-node availability, certificate lifecycle, localStorage backup, and R1–R7 mapping.' },
 };
 
+const AUTH_STORAGE_KEY = 'bank-pam-auth-v1';
+
+function formatTimer(seconds: number): string {
+  const s = Math.max(0, Math.floor(seconds));
+  const mins = Math.floor(s / 60);
+  const rem = s % 60;
+  return `${String(mins).padStart(2, '0')}:${String(rem).padStart(2, '0')}`;
+}
+
 export default function App() {
+  const [authSession, setAuthSession] = useState<AuthSession | null>(null);
+  const [authChecking, setAuthChecking] = useState(true);
+  const [logoutReason, setLogoutReason] = useState<string | null>(null);
+  const [idleRemainingSec, setIdleRemainingSec] = useState(900);
+  const lastActivityRef = useRef<number>(Date.now());
+  const mfaVerifiedUntilRef = useRef<number>(0);
+  const [mfaChallenge, setMfaChallenge] = useState<{ label: string; run: () => Promise<void> } | null>(null);
+
   const [active, setActive] = useState<ModuleId>('overview');
   const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
   const [operator, setOperator] = useState(OPERATOR_PRESETS[0].subject);
@@ -264,12 +286,154 @@ export default function App() {
     }
   }, [notify, persistSnapshotToLocal]);
 
-  useEffect(() => {
+  const clearAuthClientState = useCallback((reason: string | null) => {
+    try {
+      sessionStorage.removeItem(AUTH_STORAGE_KEY);
+    } catch {
+      // ignore storage errors
+    }
+    setApiToken(null);
+    setAuthSession(null);
+    setMfaChallenge(null);
+    mfaVerifiedUntilRef.current = 0;
+    setDrawerEntity(null);
+    setPaletteOpen(false);
+    setActiveSimSession(null);
+    setActiveSimGrant(null);
+    setMobileMenuOpen(false);
+    setLogoutReason(reason);
+  }, []);
+
+  const handleSignOut = useCallback(async (reason: string | null = null) => {
+    try {
+      await apiFetch('/api/v1/auth/logout', { method: 'POST' });
+    } catch {
+      // token may already be expired/revoked
+    }
+    clearAuthClientState(reason);
+  }, [clearAuthClientState]);
+
+  const handleAuthenticated = useCallback((session: AuthSession) => {
+    setApiToken(session.token);
+    setApiOperator(session.subject);
+    setOperator(session.subject);
+    setAuthSession(session);
+    setLogoutReason(null);
+    const timeoutSec = Math.max(60, session.timeoutSeconds || 900);
+    lastActivityRef.current = Date.now();
+    setIdleRemainingSec(timeoutSec);
+    mfaVerifiedUntilRef.current = 0;
+    try {
+      sessionStorage.setItem(AUTH_STORAGE_KEY, JSON.stringify(session));
+    } catch {
+      // ignore storage errors
+    }
+    notify(`Signed in as ${session.subject} (${session.roles.join(', ')}).`, 'success');
     void loadAll(true);
+  }, [loadAll, notify]);
+
+  // Restore session from sessionStorage and validate token with server on boot
+  useEffect(() => {
+    let cancelled = false;
+    async function restoreAuth() {
+      try {
+        const raw = sessionStorage.getItem(AUTH_STORAGE_KEY);
+        if (!raw) {
+          if (!cancelled) setAuthChecking(false);
+          return;
+        }
+        const saved = JSON.parse(raw) as AuthSession;
+        if (!saved?.token || !saved?.subject) {
+          sessionStorage.removeItem(AUTH_STORAGE_KEY);
+          if (!cancelled) setAuthChecking(false);
+          return;
+        }
+        setApiToken(saved.token);
+        setApiOperator(saved.subject);
+        const verified = await apiFetch<{
+          subject: string;
+          roles: string[];
+          expiresAt: string;
+          timeoutSeconds: number;
+          mfaMethod?: 'TOTP' | 'WebAuthn';
+        }>('/api/v1/auth/me');
+        if (cancelled) return;
+        const merged: AuthSession = {
+          token: saved.token,
+          subject: verified.subject,
+          roles: verified.roles,
+          expiresAt: verified.expiresAt,
+          timeoutSeconds: verified.timeoutSeconds || saved.timeoutSeconds || 900,
+          mfaMethod: verified.mfaMethod || saved.mfaMethod || 'TOTP',
+        };
+        setOperator(merged.subject);
+        setAuthSession(merged);
+        lastActivityRef.current = Date.now();
+        setIdleRemainingSec(Math.max(60, merged.timeoutSeconds));
+        void loadAll(true);
+      } catch {
+        try {
+          sessionStorage.removeItem(AUTH_STORAGE_KEY);
+        } catch {
+          // ignore
+        }
+        setApiToken(null);
+        if (!cancelled) {
+          setLogoutReason('Your previous session expired. Please sign in again.');
+        }
+      } finally {
+        if (!cancelled) setAuthChecking(false);
+      }
+    }
+    void restoreAuth();
+    return () => {
+      cancelled = true;
+    };
   }, [loadAll]);
+
+  // Track user activity and enforce idle session timeout while signed in
+  useEffect(() => {
+    if (!authSession) return;
+    const timeoutSec = Math.max(60, authSession.timeoutSeconds || 900);
+    const resetActivity = () => {
+      lastActivityRef.current = Date.now();
+    };
+    window.addEventListener('pointerdown', resetActivity, { passive: true });
+    window.addEventListener('keydown', resetActivity, { passive: true });
+    window.addEventListener('scroll', resetActivity, { passive: true });
+
+    const interval = window.setInterval(() => {
+      const elapsedSec = Math.floor((Date.now() - lastActivityRef.current) / 1000);
+      const tokenRemainingSec = Math.floor((new Date(authSession.expiresAt).getTime() - Date.now()) / 1000);
+      const remaining = Math.min(timeoutSec - elapsedSec, tokenRemainingSec);
+      setIdleRemainingSec(Math.max(0, remaining));
+      if (remaining <= 0) {
+        void handleSignOut('Session locked due to inactivity.');
+      }
+    }, 1000);
+
+    return () => {
+      window.removeEventListener('pointerdown', resetActivity);
+      window.removeEventListener('keydown', resetActivity);
+      window.removeEventListener('scroll', resetActivity);
+      window.clearInterval(interval);
+    };
+  }, [authSession, handleSignOut]);
+
+  const requireMfa = useCallback(
+    (actionLabel: string, callback: () => Promise<void>) => {
+      if (Date.now() < mfaVerifiedUntilRef.current) {
+        void callback();
+        return;
+      }
+      setMfaChallenge({ label: actionLabel, run: callback });
+    },
+    [],
+  );
 
   // Global Cmd+K / Ctrl+K shortcut & Escape close for drawer
   useEffect(() => {
+    if (!authSession) return;
     function onKeyDown(e: KeyboardEvent) {
       if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === 'k') {
         e.preventDefault();
@@ -280,14 +444,7 @@ export default function App() {
     }
     window.addEventListener('keydown', onKeyDown);
     return () => window.removeEventListener('keydown', onKeyDown);
-  }, [drawerEntity, paletteOpen]);
-
-  function handleOperatorChange(nextSubject: string) {
-    setApiOperator(nextSubject);
-    setOperator(nextSubject);
-    const roles = getOperatorRoles(nextSubject).join(', ');
-    notify(`Active operator: ${nextSubject} (${roles}). RBAC permissions updated.`, 'info');
-  }
+  }, [authSession, drawerEntity, paletteOpen]);
 
   function handleNavigate(mod: ModuleId) {
     setActive(mod);
@@ -473,6 +630,30 @@ export default function App() {
     </div>
   );
 
+  if (authChecking) {
+    return (
+      <div className="min-h-screen bg-[#070b14] text-slate-300 flex items-center justify-center p-4">
+        <div className="flex items-center gap-3 text-xs font-mono">
+          <Shield size={18} className="text-blue-400 animate-pulse" />
+          Validating operator session...
+        </div>
+      </div>
+    );
+  }
+
+  if (!authSession) {
+    return (
+      <>
+        <LoginScreen reasonMessage={logoutReason} onAuthenticated={handleAuthenticated} />
+        <ToastBanner
+          message={toast?.message ?? null}
+          tone={toast?.tone}
+          onDismiss={() => setToast(null)}
+        />
+      </>
+    );
+  }
+
   return (
     <div className="min-h-screen bg-[#090e1a] text-slate-100 flex">
       {/* Desktop Sidebar */}
@@ -534,16 +715,34 @@ export default function App() {
               onInspect={handlePaletteSelect}
             />
 
-            <select
-              value={operator}
-              onChange={(e) => handleOperatorChange(e.target.value)}
-              title={`RBAC active role: ${OPERATOR_SUMMARIES[operator] ?? ''}`}
-              className="hidden md:block px-2.5 py-1.5 text-xs bg-[#0f1625] border border-[#1e2d48] rounded-lg text-slate-200 max-w-[220px] truncate cursor-pointer focus:outline-none focus:border-blue-500"
+            <div
+              title="Remaining session idle time before auto-lock"
+              className={`hidden sm:inline-flex items-center gap-1.5 px-2.5 py-1.5 text-xs font-mono tabular-nums rounded-lg border ${
+                idleRemainingSec <= 60
+                  ? 'bg-amber-950/50 border-amber-700/80 text-amber-300'
+                  : 'bg-[#0f1625] border-[#1e2d48] text-slate-300'
+              }`}
             >
-              {OPERATOR_PRESETS.map((p) => (
-                <option key={p.subject} value={p.subject}>{p.label}</option>
-              ))}
-            </select>
+              <Clock size={12} className={idleRemainingSec <= 60 ? 'text-amber-400' : 'text-slate-400'} />
+              {formatTimer(idleRemainingSec)}
+            </div>
+
+            <div
+              title={`Signed in operator: ${OPERATOR_SUMMARIES[operator] ?? ''}`}
+              className="hidden md:flex items-center gap-2 px-2.5 py-1.5 text-xs bg-[#0f1625] border border-[#1e2d48] rounded-lg text-slate-200 max-w-[200px]"
+            >
+              <span className="font-mono truncate">{operator}</span>
+            </div>
+
+            <button
+              type="button"
+              onClick={() => void handleSignOut(null)}
+              title="Sign out or switch operator"
+              className="px-2.5 py-1.5 text-xs font-medium bg-[#0f1625] hover:bg-[#1a2640] border border-[#1e2d48] text-slate-300 hover:text-white rounded-lg inline-flex items-center gap-1.5 cursor-pointer whitespace-nowrap"
+            >
+              <LogOut size={13} />
+              <span className="hidden lg:inline">Sign Out</span>
+            </button>
 
             <button
               type="button"
@@ -559,6 +758,35 @@ export default function App() {
             </button>
           </div>
         </header>
+
+        {idleRemainingSec <= 60 && (
+          <div className="bg-amber-950/70 border-b border-amber-700/70 px-4 lg:px-7 py-2 flex flex-wrap items-center justify-between gap-2 text-xs text-amber-200 no-print">
+            <span className="inline-flex items-center gap-2">
+              <Clock size={14} className="text-amber-400 shrink-0" />
+              Your operator session will auto-lock in <strong className="font-mono tabular-nums">{formatTimer(idleRemainingSec)}</strong> due to inactivity.
+            </span>
+            <div className="flex items-center gap-2">
+              <button
+                type="button"
+                onClick={() => {
+                  lastActivityRef.current = Date.now();
+                  setIdleRemainingSec(Math.max(60, authSession.timeoutSeconds || 900));
+                  notify('Session idle timer extended.', 'info');
+                }}
+                className="px-2.5 py-1 text-[11px] font-medium bg-amber-600 hover:bg-amber-500 text-white rounded-md cursor-pointer"
+              >
+                Extend Session
+              </button>
+              <button
+                type="button"
+                onClick={() => void handleSignOut(null)}
+                className="px-2.5 py-1 text-[11px] font-medium border border-amber-600/70 text-amber-100 rounded-md cursor-pointer"
+              >
+                Sign Out
+              </button>
+            </div>
+          </div>
+        )}
 
         {/* Active Module Workspace */}
         <main className="flex-1 p-4 lg:p-7 max-w-[1600px] w-full mx-auto space-y-5">
@@ -585,6 +813,7 @@ export default function App() {
               onInspect={(item) => setDrawerEntity({ kind: 'vault', item })}
               onRefresh={() => loadAll(true)}
               onNotify={notify}
+              requireMfa={requireMfa}
             />
           )}
           {active === 'jit' && (
@@ -599,6 +828,7 @@ export default function App() {
               onInspect={(item) => setDrawerEntity({ kind: 'request', item })}
               onRefresh={() => loadAll(true)}
               onNotify={notify}
+              requireMfa={requireMfa}
             />
           )}
           {active === 'sessions' && (
@@ -608,6 +838,7 @@ export default function App() {
               focusedSessionId={focusedSessionId}
               onRefresh={() => loadAll(true)}
               onNotify={notify}
+              requireMfa={requireMfa}
             />
           )}
           {active === 'intelligence' && (
@@ -671,6 +902,7 @@ export default function App() {
               currentOperator={operator}
               onRefresh={() => loadAll(true)}
               onNotify={notify}
+              requireMfa={requireMfa}
             />
           )}
           {active === 'operations' && (
@@ -728,6 +960,21 @@ export default function App() {
           await loadAll(true);
         }}
         onNotify={notify}
+      />
+
+      {/* MFA Step-Up Verification Modal */}
+      <MfaStepUpModal
+        open={Boolean(mfaChallenge)}
+        actionLabel={mfaChallenge?.label ?? ''}
+        operator={operator}
+        onCancel={() => setMfaChallenge(null)}
+        onVerified={(verifiedUntil) => {
+          mfaVerifiedUntilRef.current = new Date(verifiedUntil).getTime();
+          const pending = mfaChallenge;
+          setMfaChallenge(null);
+          notify('MFA step-up verified (valid for 5 minutes).', 'success');
+          if (pending) void pending.run();
+        }}
       />
 
       <ToastBanner

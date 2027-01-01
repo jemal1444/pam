@@ -32,12 +32,14 @@ export function VaultModule({
   onInspect,
   onRefresh,
   onNotify,
+  requireMfa,
 }: {
   items: VaultItem[];
   currentOperator: string;
   onInspect: (item: VaultItem) => void;
   onRefresh: () => Promise<void>;
   onNotify: (msg: string, tone?: 'info' | 'success' | 'error') => void;
+  requireMfa?: (actionLabel: string, callback: () => Promise<void>) => void;
 }) {
   const vaultNames = useMemo(() => ['All Vaults', ...Array.from(new Set(items.map((i) => i.vaultName)))], [items]);
   const [selectedVault, setSelectedVault] = useState('All Vaults');
@@ -139,16 +141,23 @@ export function VaultModule({
     }
   }
 
-  async function handleRotate(item: VaultItem) {
-    setBusyId(item.id);
-    try {
-      await apiFetch(`/api/v1/vault/${item.id}/rotate`, { method: 'POST' });
-      await onRefresh();
-      onNotify(`Rotated ${item.accountName} secret reference; new version sealed in Vault.`, 'success');
-    } catch (err) {
-      onNotify(err instanceof Error ? err.message : 'Rotation failed', 'error');
-    } finally {
-      setBusyId(null);
+  function handleRotate(item: VaultItem) {
+    const execute = async () => {
+      setBusyId(item.id);
+      try {
+        await apiFetch(`/api/v1/vault/${item.id}/rotate`, { method: 'POST' });
+        await onRefresh();
+        onNotify(`Rotated ${item.accountName} secret reference; new version sealed in Vault.`, 'success');
+      } catch (err) {
+        onNotify(err instanceof Error ? err.message : 'Rotation failed', 'error');
+      } finally {
+        setBusyId(null);
+      }
+    };
+    if (requireMfa) {
+      requireMfa(`Rotate vault credential ${item.accountName} (${item.targetHost})`, execute);
+    } else {
+      void execute();
     }
   }
 

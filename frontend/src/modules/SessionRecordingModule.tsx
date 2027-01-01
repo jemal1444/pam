@@ -1,7 +1,9 @@
 import { useEffect, useMemo, useState } from 'react';
 import {
   AlertTriangle,
+  Download,
   FastForward,
+  FileJson,
   Pause,
   Play,
   Search,
@@ -11,18 +13,21 @@ import {
 import { Panel, StatusText } from '../components/ui';
 import { apiFetch } from '../api';
 import { canPerform, permissionDeniedReason } from '../rbac';
+import { downloadCsvFile, downloadJsonFile } from '../utils/csv';
 import type { RecordedSession } from '../types';
 
 export function SessionRecordingModule({
   sessions,
   currentOperator,
   focusedSessionId,
+  requireMfa,
   onRefresh,
   onNotify,
 }: {
   sessions: RecordedSession[];
   currentOperator: string;
   focusedSessionId?: string | null;
+  requireMfa?: (actionLabel: string, callback: () => Promise<void>) => void;
   onRefresh: () => Promise<void>;
   onNotify: (msg: string, tone?: 'info' | 'success' | 'error') => void;
 }) {
@@ -34,8 +39,10 @@ export function SessionRecordingModule({
       setSelectedId(focusedSessionId);
     }
   }, [focusedSessionId]);
+
   const [listFilter, setListFilter] = useState('');
   const [cmdFilter, setCmdFilter] = useState('');
+  const [flaggedOnly, setFlaggedOnly] = useState(false);
   const [playing, setPlaying] = useState(false);
   const [elapsed, setElapsed] = useState(47);
   const [speed, setSpeed] = useState(1);
@@ -82,10 +89,14 @@ export function SessionRecordingModule({
   const filteredTimeline = useMemo(() => {
     if (!active) return [];
     const q = cmdFilter.toLowerCase();
-    return active.commands.filter((c) => c.command.toLowerCase().includes(q) || c.output.toLowerCase().includes(q));
-  }, [active, cmdFilter]);
+    return active.commands.filter((c) => {
+      const matchText = c.command.toLowerCase().includes(q) || c.output.toLowerCase().includes(q);
+      const matchFlag = !flaggedOnly || c.flagged;
+      return matchText && matchFlag;
+    });
+  }, [active, cmdFilter, flaggedOnly]);
 
-  async function handleTerminate(session: RecordedSession) {
+  async function executeTerminate(session: RecordedSession) {
     try {
       await apiFetch(`/api/v1/sessions/${session.id}/terminate`, { method: 'POST' });
       await onRefresh();
@@ -94,6 +105,63 @@ export function SessionRecordingModule({
       onNotify(err instanceof Error ? err.message : 'Termination failed', 'error');
     }
   }
+
+  function handleTerminate(session: RecordedSession) {
+    if (requireMfa) {
+      requireMfa(`Force-terminate session ${session.id} (${session.target})`, () => executeTerminate(session));
+    } else {
+      void executeTerminate(session);
+    }
+  }
+
+  function handleDownloadEvidenceBundle(session: RecordedSession) {
+    const bundle = {
+      schemaVersion: '1.0',
+      exportedAtUtc: new Date().toISOString(),
+      exportedBy: currentOperator,
+      session: {
+        id: session.id,
+        user: session.user,
+        role: session.role,
+        target: session.target,
+        assetCategory: session.assetCategory,
+        protocol: session.protocol,
+        sourceIp: session.sourceIp,
+        gatewayNode: session.gatewayNode,
+        ticketReference: session.ticketRef,
+        status: session.status,
+        riskLevel: session.riskLevel,
+        startedAt: session.startedAt,
+        durationSec: session.durationSec,
+        watermarked: session.watermarked,
+        fileTransfers: session.fileTransfers,
+        clipboardEvents: session.clipboardEvents,
+      },
+      integrityProof: {
+        algorithm: 'SHA-256',
+        recordingHash: session.recordingHash,
+        recordingStore: session.recordingStore,
+      },
+      summary: {
+        totalCommands: session.commands.length,
+        flaggedCommands: session.commands.filter((c) => c.flagged).length,
+      },
+      commands: session.commands,
+    };
+    downloadJsonFile(`bank-pam-evidence-${session.id}.json`, bundle);
+    onNotify(`Downloaded forensic evidence bundle for ${session.id}.`, 'success');
+  }
+
+  function handleDownloadTimelineCsv(session: RecordedSession) {
+    downloadCsvFile(
+      `bank-pam-timeline-${session.id}.csv`,
+      ['OffsetSec', 'Timestamp', 'User', 'Target', 'Command', 'Flagged', 'FlagReason', 'Output'],
+      session.commands.map((c) => [c.offsetSec, c.timestamp, session.user, session.target, c.command, c.flagged ? 'YES' : 'NO', c.flagReason ?? '', c.output]),
+    );
+    onNotify(`Exported command timeline CSV for ${session.id}.`, 'success');
+  }
+
+  const flaggedCount = active ? active.commands.filter((c) => c.flagged).length : 0;
 
   return (
     <div className="space-y-4">
@@ -105,7 +173,7 @@ export function SessionRecordingModule({
         <span className="font-mono text-slate-400">WORM archive · SHA-256 verified</span>
       </div>
 
-      {/* 3-Pane BI.ZONE-inspired Session Recording Console */}
+      {/* 3-Pane Session Recording Console */}
       <div className="grid grid-cols-1 xl:grid-cols-12 gap-4 min-h-[560px]">
         {/* Left: Session List */}
         <Panel className="xl:col-span-3 flex flex-col overflow-hidden">
@@ -153,26 +221,42 @@ export function SessionRecordingModule({
             <div className="p-8 text-xs text-slate-400">Select a recorded session to play back activity.</div>
           ) : (
             <>
-              <div className="px-4 py-3 border-b border-[#172338] flex flex-wrap items-center justify-between gap-3">
+              <div className="px-4 py-3 border-b border-[#172338] flex flex-wrap items-center justify-between gap-2">
                 <div className="min-w-0">
                   <div className="text-sm font-semibold text-white font-mono truncate">
                     {active.target} <span className="text-xs font-normal text-slate-400">· {active.protocol}</span>
                   </div>
                   <div className="text-[11px] text-slate-400 mt-0.5">
-                    {active.user} ({active.role}) · Ticket {active.ticketRef} · File transfers: {active.fileTransfers} · Clipboard: {active.clipboardEvents}
+                    {active.user} ({active.role}) · Ticket {active.ticketRef} · Transfers: {active.fileTransfers} · Clipboard: {active.clipboardEvents}
                   </div>
                 </div>
-                {(active.status === 'Live' || active.status === 'Flagged') && (
+                <div className="flex flex-wrap items-center gap-1.5">
                   <button
                     type="button"
-                    disabled={!canTerminate}
-                    title={canTerminate ? 'Terminate active session' : permissionDeniedReason(currentOperator, 'session:terminate')}
-                    onClick={() => handleTerminate(active)}
-                    className="px-3 py-1.5 text-xs font-medium bg-rose-600/20 hover:bg-rose-600/35 border border-rose-700 text-rose-300 rounded-lg inline-flex items-center gap-1.5 cursor-pointer disabled:opacity-40 disabled:cursor-not-allowed"
+                    onClick={() => handleDownloadEvidenceBundle(active)}
+                    className="px-2.5 py-1.5 text-[11px] font-medium bg-[#18253d] hover:bg-[#223456] border border-[#283d63] text-slate-200 rounded-lg inline-flex items-center gap-1 cursor-pointer"
                   >
-                    <StopCircle size={13} /> Terminate Session
+                    <FileJson size={12} /> Evidence Bundle
                   </button>
-                )}
+                  <button
+                    type="button"
+                    onClick={() => handleDownloadTimelineCsv(active)}
+                    className="px-2.5 py-1.5 text-[11px] font-medium bg-[#18253d] hover:bg-[#223456] border border-[#283d63] text-slate-200 rounded-lg inline-flex items-center gap-1 cursor-pointer"
+                  >
+                    <Download size={12} /> Timeline CSV
+                  </button>
+                  {(active.status === 'Live' || active.status === 'Flagged') && (
+                    <button
+                      type="button"
+                      disabled={!canTerminate}
+                      title={canTerminate ? 'Terminate active session' : permissionDeniedReason(currentOperator, 'session:terminate')}
+                      onClick={() => handleTerminate(active)}
+                      className="px-2.5 py-1.5 text-[11px] font-medium bg-rose-600/20 hover:bg-rose-600/35 border border-rose-700 text-rose-300 rounded-lg inline-flex items-center gap-1 cursor-pointer disabled:opacity-40 disabled:cursor-not-allowed"
+                    >
+                      <StopCircle size={12} /> Terminate
+                    </button>
+                  )}
+                </div>
               </div>
 
               {/* Terminal Viewport */}
@@ -253,7 +337,20 @@ export function SessionRecordingModule({
         {/* Right: Command Execution Timeline */}
         <Panel className="xl:col-span-3 flex flex-col overflow-hidden">
           <div className="p-3 border-b border-[#172338] space-y-2">
-            <div className="text-xs font-semibold text-slate-200">Command Timeline</div>
+            <div className="flex items-center justify-between gap-2">
+              <div className="text-xs font-semibold text-slate-200">Command Timeline</div>
+              <button
+                type="button"
+                onClick={() => setFlaggedOnly((f) => !f)}
+                className={`px-2 py-0.5 text-[10px] font-medium rounded border cursor-pointer ${
+                  flaggedOnly
+                    ? 'bg-rose-600/25 border-rose-600 text-rose-200'
+                    : 'bg-[#0b111e] border-[#1e2d48] text-slate-400 hover:text-slate-200'
+                }`}
+              >
+                Flagged ({flaggedCount})
+              </button>
+            </div>
             <div className="relative">
               <Search size={13} className="absolute left-2.5 top-1/2 -translate-y-1/2 text-slate-500" />
               <input
@@ -287,6 +384,11 @@ export function SessionRecordingModule({
                 {cmd.flagReason && <div className="text-[11px] text-rose-300 mt-1">{cmd.flagReason}</div>}
               </button>
             ))}
+            {filteredTimeline.length === 0 && (
+              <div className="p-6 text-center text-[11px] text-slate-500">
+                No matching commands{flaggedOnly ? ' with policy flags' : ''}.
+              </div>
+            )}
           </div>
         </Panel>
       </div>

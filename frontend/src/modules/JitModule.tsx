@@ -65,6 +65,7 @@ export function JitModule({
   onInspect,
   onRefresh,
   onNotify,
+  requireMfa,
 }: {
   requests: RequestRecord[];
   schedules: RecurringSchedule[];
@@ -76,6 +77,7 @@ export function JitModule({
   onInspect: (req: RequestRecord) => void;
   onRefresh: () => Promise<void>;
   onNotify: (msg: string, tone?: 'info' | 'success' | 'error') => void;
+  requireMfa?: (actionLabel: string, callback: () => Promise<void>) => void;
 }) {
   const [viewMode, setViewMode] = useState<'requests' | 'schedules'>('requests');
   const [filter, setFilter] = useState<'ALL' | 'PENDING' | 'APPROVED' | 'REJECTED' | 'REVOKED' | 'EXPIRED'>('ALL');
@@ -135,27 +137,35 @@ export function JitModule({
 
   const filtered = enriched.filter((r) => filter === 'ALL' || r.effectiveStatus === filter);
 
-  async function handleSubmit(e: React.FormEvent) {
+  function handleSubmit(e: React.FormEvent) {
     e.preventDefault();
-    try {
-      await apiFetch('/api/v1/access-requests', {
-        method: 'POST',
-        body: JSON.stringify({
-          assetId: assetId || assets[0]?.id,
-          ticketReference,
-          justification,
-          requestedMinutes: Number(requestedMinutes),
-          accessLevel,
-          isBreakGlass,
-        }),
-      });
-      closeModal();
-      setJustification('');
-      setIsBreakGlass(false);
-      await onRefresh();
-      onNotify(`Submitted multi-level JIT request by ${currentOperator} (${ticketReference}).`, 'success');
-    } catch (err) {
-      onNotify(err instanceof Error ? err.message : 'Request failed', 'error');
+    const emergency = isBreakGlass || accessLevel === 'BREAK_GLASS';
+    const execute = async () => {
+      try {
+        await apiFetch('/api/v1/access-requests', {
+          method: 'POST',
+          body: JSON.stringify({
+            assetId: assetId || assets[0]?.id,
+            ticketReference,
+            justification,
+            requestedMinutes: Number(requestedMinutes),
+            accessLevel,
+            isBreakGlass: emergency,
+          }),
+        });
+        closeModal();
+        setJustification('');
+        setIsBreakGlass(false);
+        await onRefresh();
+        onNotify(`Submitted multi-level JIT request by ${currentOperator} (${ticketReference}).`, 'success');
+      } catch (err) {
+        onNotify(err instanceof Error ? err.message : 'Request failed', 'error');
+      }
+    };
+    if (emergency && requireMfa) {
+      requireMfa(`Submit emergency Break-Glass request (${ticketReference})`, execute);
+    } else {
+      void execute();
     }
   }
 
@@ -170,22 +180,31 @@ export function JitModule({
     );
   }
 
-  async function submitDecision(e: React.FormEvent) {
+  function submitDecision(e: React.FormEvent) {
     e.preventDefault();
     if (!decisionTarget) return;
-    try {
-      await apiFetch(`/api/v1/access-requests/${decisionTarget.req.id}/decision`, {
-        method: 'POST',
-        body: JSON.stringify({
-          decision: decisionTarget.action,
-          comment: decisionComment,
-        }),
-      });
-      setDecisionTarget(null);
-      await onRefresh();
-      onNotify(`${decisionTarget.action} applied to ${decisionTarget.req.assetName} (${decisionTarget.req.ticketReference}).`, 'success');
-    } catch (err) {
-      onNotify(err instanceof Error ? err.message : 'Decision denied', 'error');
+    const target = decisionTarget;
+    const comment = decisionComment;
+    const execute = async () => {
+      try {
+        await apiFetch(`/api/v1/access-requests/${target.req.id}/decision`, {
+          method: 'POST',
+          body: JSON.stringify({
+            decision: target.action,
+            comment,
+          }),
+        });
+        setDecisionTarget(null);
+        await onRefresh();
+        onNotify(`${target.action} applied to ${target.req.assetName} (${target.req.ticketReference}).`, 'success');
+      } catch (err) {
+        onNotify(err instanceof Error ? err.message : 'Decision denied', 'error');
+      }
+    };
+    if (requireMfa) {
+      requireMfa(`${target.action} JIT request for ${target.req.assetName} (${target.req.ticketReference})`, execute);
+    } else {
+      void execute();
     }
   }
 

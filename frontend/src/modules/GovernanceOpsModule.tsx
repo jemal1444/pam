@@ -318,28 +318,37 @@ export function SiemResponseView({
   currentOperator,
   onRefresh,
   onNotify,
+  requireMfa,
 }: {
   connectors: SiemConnector[];
   containmentLog: ContainmentAction[];
   currentOperator: string;
   onRefresh: () => Promise<void>;
   onNotify: (msg: string, tone?: 'info' | 'success' | 'error') => void;
+  requireMfa?: (actionLabel: string, callback: () => Promise<void>) => void;
 }) {
   const [action, setAction] = useState('Trigger Credential Rotation');
   const [target, setTarget] = useState('fg_super_admin (fg-dc-prd-01)');
   const canContain = canPerform(currentOperator, 'siem:contain');
 
-  async function runPlaybook(e: React.FormEvent) {
+  function runPlaybook(e: React.FormEvent) {
     e.preventDefault();
-    try {
-      await apiFetch('/api/v1/siem/contain', {
-        method: 'POST',
-        body: JSON.stringify({ action, target }),
-      });
-      await onRefresh();
-      onNotify(`Containment workflow executed: ${action} on ${target}.`, 'success');
-    } catch (err) {
-      onNotify(err instanceof Error ? err.message : 'Playbook execution failed', 'error');
+    const execute = async () => {
+      try {
+        await apiFetch('/api/v1/siem/contain', {
+          method: 'POST',
+          body: JSON.stringify({ action, target }),
+        });
+        await onRefresh();
+        onNotify(`Containment workflow executed: ${action} on ${target}.`, 'success');
+      } catch (err) {
+        onNotify(err instanceof Error ? err.message : 'Playbook execution failed', 'error');
+      }
+    };
+    if (requireMfa) {
+      requireMfa(`Execute containment playbook: ${action} on ${target}`, execute);
+    } else {
+      void execute();
     }
   }
 
