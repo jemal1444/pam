@@ -3,6 +3,7 @@ import { ResponsiveContainer, PieChart, Pie, Cell, Tooltip } from 'recharts';
 import { BrainCircuit, CheckCircle2, Play, ShieldAlert } from 'lucide-react';
 import { Panel, PanelHeader, StatusText, TabStrip } from '../components/ui';
 import { apiFetch } from '../api';
+import { canPerform, permissionDeniedReason } from '../rbac';
 import type { RiskBehaviorRecord, ScoreResult } from '../types';
 
 type AiTab = 'ueba' | 'insider' | 'scorer';
@@ -15,13 +16,16 @@ const INSIDER_RINGS = [
 
 export function AiIntelligenceModule({
   behaviors,
+  currentOperator,
   onRefresh,
   onNotify,
 }: {
   behaviors: RiskBehaviorRecord[];
+  currentOperator: string;
   onRefresh: () => Promise<void>;
   onNotify: (msg: string, tone?: 'info' | 'success' | 'error') => void;
 }) {
+  const canTriage = canPerform(currentOperator, 'ueba:triage');
   const [tab, setTab] = useState<AiTab>('ueba');
   const [selectedId, setSelectedId] = useState(behaviors[0]?.id ?? '');
   const selected = behaviors.find((b) => b.id === selectedId) ?? behaviors[0] ?? null;
@@ -189,15 +193,19 @@ export function AiIntelligenceModule({
                     <div className="flex gap-2">
                       <button
                         type="button"
+                        disabled={!canTriage}
+                        title={canTriage ? 'Mark as investigating' : permissionDeniedReason(currentOperator, 'ueba:triage')}
                         onClick={() => handleDisposition(selected, 'INVESTIGATING')}
-                        className="flex-1 px-3 py-1.5 text-xs bg-amber-600/20 hover:bg-amber-600/35 border border-amber-700 text-amber-300 rounded-md cursor-pointer"
+                        className="flex-1 px-3 py-1.5 text-xs bg-amber-600/20 hover:bg-amber-600/35 border border-amber-700 text-amber-300 rounded-md cursor-pointer disabled:opacity-40 disabled:cursor-not-allowed"
                       >
                         Investigate
                       </button>
                       <button
                         type="button"
+                        disabled={!canTriage}
+                        title={canTriage ? 'Mark anomaly mitigated' : permissionDeniedReason(currentOperator, 'ueba:triage')}
                         onClick={() => handleDisposition(selected, 'MITIGATED')}
-                        className="flex-1 px-3 py-1.5 text-xs bg-emerald-600/20 hover:bg-emerald-600/35 border border-emerald-700 text-emerald-300 rounded-md cursor-pointer inline-flex items-center justify-center gap-1"
+                        className="flex-1 px-3 py-1.5 text-xs bg-emerald-600/20 hover:bg-emerald-600/35 border border-emerald-700 text-emerald-300 rounded-md cursor-pointer inline-flex items-center justify-center gap-1 disabled:opacity-40 disabled:cursor-not-allowed"
                       >
                         <CheckCircle2 size={13} /> Mitigate
                       </button>

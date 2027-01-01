@@ -2,6 +2,7 @@ import { useMemo, useState } from 'react';
 import { Plus, Search } from 'lucide-react';
 import { KpiTile, ModalShell, Panel, StatusText } from '../components/ui';
 import { apiFetch } from '../api';
+import { canPerform, permissionDeniedReason } from '../rbac';
 import type { Asset } from '../types';
 
 const CATEGORIES = [
@@ -22,13 +23,18 @@ const CATEGORIES = [
 
 export function AssetsModule({
   assets,
+  currentOperator,
+  onInspect,
   onRefresh,
   onNotify,
 }: {
   assets: Asset[];
+  currentOperator: string;
+  onInspect: (asset: Asset) => void;
   onRefresh: () => Promise<void>;
   onNotify: (msg: string, tone?: 'info' | 'success' | 'error') => void;
 }) {
+  const canManage = canPerform(currentOperator, 'assets:manage');
   const [category, setCategory] = useState<string>('All Categories');
   const [envFilter, setEnvFilter] = useState<string>('ALL');
   const [search, setSearch] = useState('');
@@ -128,8 +134,10 @@ export function AssetsModule({
           </div>
           <button
             type="button"
+            disabled={!canManage}
+            title={canManage ? 'Register managed banking asset' : permissionDeniedReason(currentOperator, 'assets:manage')}
             onClick={() => setOpenCreate(true)}
-            className="px-3.5 py-1.5 text-xs font-medium bg-blue-600 hover:bg-blue-500 text-white rounded-lg inline-flex items-center gap-1.5 cursor-pointer"
+            className="px-3.5 py-1.5 text-xs font-medium bg-blue-600 hover:bg-blue-500 disabled:opacity-40 disabled:cursor-not-allowed text-white rounded-lg inline-flex items-center gap-1.5 cursor-pointer"
           >
             <Plus size={14} /> Register Asset
           </button>
@@ -150,7 +158,7 @@ export function AssetsModule({
             </thead>
             <tbody className="divide-y divide-[#172338]">
               {filtered.map((a) => (
-                <tr key={a.id} className="hover:bg-[#131d30]">
+                <tr key={a.id} onClick={() => onInspect(a)} className="hover:bg-[#131d30] cursor-pointer">
                   <td className="py-3 px-4">
                     <div className="font-medium text-slate-100">{a.name}</div>
                     <div className="text-[11px] font-mono text-slate-400">{a.hostname} · {a.ip}</div>

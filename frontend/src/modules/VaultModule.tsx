@@ -1,17 +1,41 @@
 import { useMemo, useState } from 'react';
-import { FolderKey, KeyRound, Lock, RefreshCw, Search, ShieldAlert } from 'lucide-react';
-import { Panel, StatusText, TabStrip } from '../components/ui';
+import { FolderKey, KeyRound, Lock, Pencil, Plus, RefreshCw, Search, ShieldAlert } from 'lucide-react';
+import { ModalShell, Panel, StatusText, TabStrip } from '../components/ui';
 import { apiFetch } from '../api';
+import { canPerform, permissionDeniedReason } from '../rbac';
 import type { VaultItem } from '../types';
 
 type DetailTab = 'dashboard' | 'rotation' | 'permissions' | 'logs';
 
+const CREDENTIAL_TYPES: VaultItem['credentialType'][] = [
+  'Password',
+  'SSH Key',
+  'DB Service',
+  'API Token',
+  'Network Secret',
+  'Dynamic Lease',
+];
+
+const ROTATION_POLICIES = [
+  '7d Dual-Custody',
+  '14d Auto-Rotate',
+  '30d Auto-Rotate',
+  '30d Hardware-Backed',
+  '2h Ephemeral Lease',
+  '4h Ephemeral Lease',
+  'Per-Session Rotate',
+];
+
 export function VaultModule({
   items,
+  currentOperator,
+  onInspect,
   onRefresh,
   onNotify,
 }: {
   items: VaultItem[];
+  currentOperator: string;
+  onInspect: (item: VaultItem) => void;
   onRefresh: () => Promise<void>;
   onNotify: (msg: string, tone?: 'info' | 'success' | 'error') => void;
 }) {
@@ -21,6 +45,21 @@ export function VaultModule({
   const [selectedId, setSelectedId] = useState<string>(items[0]?.id ?? '');
   const [detailTab, setDetailTab] = useState<DetailTab>('dashboard');
   const [busyId, setBusyId] = useState<string | null>(null);
+
+  const [formOpen, setFormOpen] = useState(false);
+  const [editingId, setEditingId] = useState<string | null>(null);
+  const [vaultName, setVaultName] = useState('_GlobalPA');
+  const [accountName, setAccountName] = useState('');
+  const [targetHost, setTargetHost] = useState('');
+  const [credentialType, setCredentialType] = useState<VaultItem['credentialType']>('SSH Key');
+  const [owner, setOwner] = useState('Core Banking Ops');
+  const [rotationPolicy, setRotationPolicy] = useState('30d Auto-Rotate');
+  const [rotationStatus, setRotationStatus] = useState<VaultItem['rotationStatus']>('Compliant');
+  const [exposureDetected, setExposureDetected] = useState(false);
+
+  const canManage = canPerform(currentOperator, 'vault:manage');
+  const canRotate = canPerform(currentOperator, 'vault:rotate');
+  const canCheckout = canPerform(currentOperator, 'vault:checkout');
 
   const visibleItems = items.filter((item) => {
     const matchVault = selectedVault === 'All Vaults' || item.vaultName === selectedVault;
@@ -33,6 +72,72 @@ export function VaultModule({
   });
 
   const activeItem = items.find((i) => i.id === selectedId) ?? visibleItems[0] ?? null;
+
+  function openCreate() {
+    setEditingId(null);
+    setVaultName(selectedVault === 'All Vaults' ? '_GlobalPA' : selectedVault);
+    setAccountName('');
+    setTargetHost('');
+    setCredentialType('SSH Key');
+    setOwner('Core Banking Ops');
+    setRotationPolicy('30d Auto-Rotate');
+    setRotationStatus('Compliant');
+    setExposureDetected(false);
+    setFormOpen(true);
+  }
+
+  function openEdit(item: VaultItem) {
+    setEditingId(item.id);
+    setVaultName(item.vaultName);
+    setAccountName(item.accountName);
+    setTargetHost(item.targetHost);
+    setCredentialType(item.credentialType);
+    setOwner(item.owner);
+    setRotationPolicy(item.rotationPolicy);
+    setRotationStatus(item.rotationStatus);
+    setExposureDetected(item.exposureDetected);
+    setFormOpen(true);
+  }
+
+  async function handleSaveForm(e: React.FormEvent) {
+    e.preventDefault();
+    try {
+      if (editingId) {
+        await apiFetch(`/api/v1/vault/${editingId}`, {
+          method: 'PUT',
+          body: JSON.stringify({
+            vaultName,
+            accountName,
+            targetHost,
+            credentialType,
+            owner,
+            rotationPolicy,
+            rotationStatus,
+            exposureDetected,
+          }),
+        });
+        onNotify(`Updated credential policy for ${accountName}.`, 'success');
+      } else {
+        const created = await apiFetch<VaultItem>('/api/v1/vault', {
+          method: 'POST',
+          body: JSON.stringify({
+            vaultName,
+            accountName,
+            targetHost,
+            credentialType,
+            owner,
+            rotationPolicy,
+          }),
+        });
+        setSelectedId(created.id);
+        onNotify(`Sealed new credential reference ${created.secretRef}.`, 'success');
+      }
+      setFormOpen(false);
+      await onRefresh();
+    } catch (err) {
+      onNotify(err instanceof Error ? err.message : 'Vault save failed', 'error');
+    }
+  }
 
   async function handleRotate(item: VaultItem) {
     setBusyId(item.id);
@@ -67,19 +172,29 @@ export function VaultModule({
 
   return (
     <div className="space-y-4">
-      <div className="bg-[#111b2e] border border-[#1e2d48] rounded-lg px-4 py-2.5 flex items-center justify-between gap-3 text-xs text-slate-300">
+      <div className="bg-[#111b2e] border border-[#1e2d48] rounded-lg px-4 py-2.5 flex flex-wrap items-center justify-between gap-3 text-xs text-slate-300">
         <span className="flex items-center gap-2">
           <Lock size={14} className="text-blue-400 shrink-0" />
           Zero-exposure policy: plaintext passwords and SSH private keys are never transmitted to the browser. Secrets are injected just-in-time by gateway brokers.
         </span>
-        <span className="font-mono text-slate-400 shrink-0 tabular-nums">
-          {items.filter((i) => i.rotationStatus === 'Compliant').length}/{items.length} compliant
-        </span>
+        <div className="flex items-center gap-3">
+          <span className="font-mono text-slate-400 shrink-0 tabular-nums">
+            {items.filter((i) => i.rotationStatus === 'Compliant').length}/{items.length} compliant
+          </span>
+          <button
+            type="button"
+            disabled={!canManage}
+            title={canManage ? 'Create a new sealed secret reference' : permissionDeniedReason(currentOperator, 'vault:manage')}
+            onClick={openCreate}
+            className="px-3 py-1.5 text-xs font-medium bg-blue-600 hover:bg-blue-500 disabled:opacity-40 disabled:cursor-not-allowed text-white rounded-lg inline-flex items-center gap-1.5 cursor-pointer whitespace-nowrap"
+          >
+            <Plus size={13} /> New Credential
+          </button>
+        </div>
       </div>
 
-      {/* 3-Pane Devolutions-inspired Vault Explorer */}
+      {/* 3-Pane Vault Explorer */}
       <div className="grid grid-cols-1 lg:grid-cols-12 gap-4 min-h-[540px]">
-        {/* Pane 1: Vaults list */}
         <Panel className="lg:col-span-2 flex flex-col overflow-hidden">
           <div className="px-3.5 py-3 border-b border-[#172338] text-xs font-semibold text-slate-200">
             Vaults
@@ -108,7 +223,6 @@ export function VaultModule({
           </div>
         </Panel>
 
-        {/* Pane 2: Entry browser */}
         <Panel className="lg:col-span-3 flex flex-col overflow-hidden">
           <div className="p-3 border-b border-[#172338]">
             <div className="relative">
@@ -151,7 +265,6 @@ export function VaultModule({
           </div>
         </Panel>
 
-        {/* Pane 3: Tabbed Vault Detail Pane */}
         <Panel className="lg:col-span-7 flex flex-col overflow-hidden">
           {!activeItem ? (
             <div className="p-8 text-xs text-slate-400">Select a credential reference to inspect vault governance details.</div>
@@ -163,20 +276,38 @@ export function VaultModule({
                   <h3 className="text-base font-semibold text-white mt-0.5 font-mono">{activeItem.accountName}</h3>
                   <div className="text-xs font-mono text-slate-400 mt-0.5">{activeItem.secretRef}</div>
                 </div>
-                <div className="flex items-center gap-2">
+                <div className="flex flex-wrap items-center gap-2">
                   <button
                     type="button"
-                    disabled={busyId === activeItem.id}
+                    onClick={() => onInspect(activeItem)}
+                    className="px-2.5 py-1.5 text-xs text-slate-300 hover:text-white border border-[#233452] rounded-lg cursor-pointer"
+                  >
+                    Details
+                  </button>
+                  <button
+                    type="button"
+                    disabled={!canManage}
+                    title={canManage ? 'Edit credential policy' : permissionDeniedReason(currentOperator, 'vault:manage')}
+                    onClick={() => openEdit(activeItem)}
+                    className="px-2.5 py-1.5 text-xs font-medium bg-[#18253d] hover:bg-[#223456] border border-[#283d63] text-slate-100 rounded-lg inline-flex items-center gap-1 cursor-pointer disabled:opacity-40 disabled:cursor-not-allowed"
+                  >
+                    <Pencil size={12} /> Edit
+                  </button>
+                  <button
+                    type="button"
+                    disabled={!canRotate || busyId === activeItem.id}
+                    title={canRotate ? 'Rotate secret immediately' : permissionDeniedReason(currentOperator, 'vault:rotate')}
                     onClick={() => handleRotate(activeItem)}
-                    className="px-3 py-1.5 text-xs font-medium bg-[#18253d] hover:bg-[#223456] border border-[#283d63] text-slate-100 rounded-lg inline-flex items-center gap-1.5 cursor-pointer disabled:opacity-50"
+                    className="px-3 py-1.5 text-xs font-medium bg-[#18253d] hover:bg-[#223456] border border-[#283d63] text-slate-100 rounded-lg inline-flex items-center gap-1.5 cursor-pointer disabled:opacity-40 disabled:cursor-not-allowed"
                   >
                     <RefreshCw size={13} /> Rotate Now
                   </button>
                   <button
                     type="button"
-                    disabled={busyId === activeItem.id}
+                    disabled={!canCheckout || busyId === activeItem.id}
+                    title={canCheckout ? 'Checkout or check in gateway lease' : permissionDeniedReason(currentOperator, 'vault:checkout')}
                     onClick={() => handleCheckoutToggle(activeItem)}
-                    className="px-3 py-1.5 text-xs font-medium bg-blue-600 hover:bg-blue-500 text-white rounded-lg cursor-pointer disabled:opacity-50"
+                    className="px-3 py-1.5 text-xs font-medium bg-blue-600 hover:bg-blue-500 text-white rounded-lg cursor-pointer disabled:opacity-40 disabled:cursor-not-allowed"
                   >
                     {activeItem.checkedOutBy ? 'Check In Lease' : 'JIT Checkout'}
                   </button>
@@ -262,9 +393,9 @@ export function VaultModule({
                 {detailTab === 'permissions' && (
                   <div className="space-y-3 text-xs">
                     <div className="py-2.5 border-b border-[#172338] flex justify-between"><span className="text-slate-300">Gateway Broker Service</span><span className="text-emerald-400">JIT Inject Only</span></div>
-                    <div className="py-2.5 border-b border-[#172338] flex justify-between"><span className="text-slate-300">PAM Security Administrator</span><span className="text-blue-400">Rotate / Manage Policy</span></div>
+                    <div className="py-2.5 border-b border-[#172338] flex justify-between"><span className="text-slate-300">PAM Security Administrator</span><span className="text-blue-400">Create / Edit / Rotate</span></div>
                     <div className="py-2.5 border-b border-[#172338] flex justify-between"><span className="text-slate-300">Approved Admin Role</span><span className="text-amber-400">Checkout via Ticket</span></div>
-                    <div className="py-2.5 border-b border-[#172338] flex justify-between"><span className="text-slate-300">Browser / Standard Users</span><span className="text-rose-400">Plaintext Reveal Denied</span></div>
+                    <div className="py-2.5 border-b border-[#172338] flex justify-between"><span className="text-slate-300">Internal Auditor</span><span className="text-slate-400">Read-Only Metadata</span></div>
                   </div>
                 )}
 
@@ -287,6 +418,70 @@ export function VaultModule({
           )}
         </Panel>
       </div>
+
+      <ModalShell
+        open={formOpen}
+        title={editingId ? 'Edit Credential Governance Policy' : 'Seal New Credential Reference'}
+        subtitle="Only zero-exposure metadata and vault references are stored; plaintext secrets remain inside the vault engine."
+        onClose={() => setFormOpen(false)}
+      >
+        <form onSubmit={handleSaveForm} className="space-y-3.5 text-xs">
+          <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+            <label className="block">
+              <span className="text-slate-400 block mb-1">Vault Safe</span>
+              <input required value={vaultName} onChange={(e) => setVaultName(e.target.value)} className="w-full px-3 py-2 bg-[#0b111e] border border-[#1e2d48] rounded-lg text-slate-100" />
+            </label>
+            <label className="block">
+              <span className="text-slate-400 block mb-1">Account Name</span>
+              <input required value={accountName} onChange={(e) => setAccountName(e.target.value)} placeholder="e.g. rtgs_ops_sudo" className="w-full px-3 py-2 bg-[#0b111e] border border-[#1e2d48] rounded-lg text-slate-100 font-mono" />
+            </label>
+          </div>
+          <label className="block">
+            <span className="text-slate-400 block mb-1">Target Hostname</span>
+            <input required value={targetHost} onChange={(e) => setTargetHost(e.target.value)} placeholder="e.g. rtgs-01.bank.local" className="w-full px-3 py-2 bg-[#0b111e] border border-[#1e2d48] rounded-lg text-slate-100 font-mono" />
+          </label>
+          <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+            <label className="block">
+              <span className="text-slate-400 block mb-1">Credential Type</span>
+              <select value={credentialType} onChange={(e) => setCredentialType(e.target.value as VaultItem['credentialType'])} className="w-full px-3 py-2 bg-[#0b111e] border border-[#1e2d48] rounded-lg text-slate-100">
+                {CREDENTIAL_TYPES.map((t) => <option key={t} value={t}>{t}</option>)}
+              </select>
+            </label>
+            <label className="block">
+              <span className="text-slate-400 block mb-1">Rotation Policy</span>
+              <select value={rotationPolicy} onChange={(e) => setRotationPolicy(e.target.value)} className="w-full px-3 py-2 bg-[#0b111e] border border-[#1e2d48] rounded-lg text-slate-100">
+                {ROTATION_POLICIES.map((p) => <option key={p} value={p}>{p}</option>)}
+              </select>
+            </label>
+          </div>
+          <label className="block">
+            <span className="text-slate-400 block mb-1">Owner Team</span>
+            <input required value={owner} onChange={(e) => setOwner(e.target.value)} className="w-full px-3 py-2 bg-[#0b111e] border border-[#1e2d48] rounded-lg text-slate-100" />
+          </label>
+          {editingId && (
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 items-center pt-1">
+              <label className="block">
+                <span className="text-slate-400 block mb-1">Rotation Status</span>
+                <select value={rotationStatus} onChange={(e) => setRotationStatus(e.target.value as VaultItem['rotationStatus'])} className="w-full px-3 py-2 bg-[#0b111e] border border-[#1e2d48] rounded-lg text-slate-100">
+                  <option value="Compliant">Compliant</option>
+                  <option value="Due Soon">Due Soon</option>
+                  <option value="Failed">Failed</option>
+                </select>
+              </label>
+              <label className="flex items-center gap-2 text-slate-300 mt-5 cursor-pointer">
+                <input type="checkbox" checked={exposureDetected} onChange={(e) => setExposureDetected(e.target.checked)} className="accent-rose-500" />
+                Flag exposure / reuse risk
+              </label>
+            </div>
+          )}
+          <div className="flex justify-end gap-2 pt-2">
+            <button type="button" onClick={() => setFormOpen(false)} className="px-4 py-2 text-xs text-slate-300 border border-[#1e2d48] rounded-lg cursor-pointer">Cancel</button>
+            <button type="submit" className="px-4 py-2 text-xs font-medium bg-blue-600 hover:bg-blue-500 text-white rounded-lg cursor-pointer">
+              {editingId ? 'Save Changes' : 'Create Credential'}
+            </button>
+          </div>
+        </form>
+      </ModalShell>
     </div>
   );
 }

@@ -10,18 +10,30 @@ import {
 } from 'lucide-react';
 import { Panel, StatusText } from '../components/ui';
 import { apiFetch } from '../api';
+import { canPerform, permissionDeniedReason } from '../rbac';
 import type { RecordedSession } from '../types';
 
 export function SessionRecordingModule({
   sessions,
+  currentOperator,
+  focusedSessionId,
   onRefresh,
   onNotify,
 }: {
   sessions: RecordedSession[];
+  currentOperator: string;
+  focusedSessionId?: string | null;
   onRefresh: () => Promise<void>;
   onNotify: (msg: string, tone?: 'info' | 'success' | 'error') => void;
 }) {
-  const [selectedId, setSelectedId] = useState(sessions[0]?.id ?? '');
+  const canTerminate = canPerform(currentOperator, 'session:terminate');
+  const [selectedId, setSelectedId] = useState(focusedSessionId || sessions[0]?.id || '');
+
+  useEffect(() => {
+    if (focusedSessionId) {
+      setSelectedId(focusedSessionId);
+    }
+  }, [focusedSessionId]);
   const [listFilter, setListFilter] = useState('');
   const [cmdFilter, setCmdFilter] = useState('');
   const [playing, setPlaying] = useState(false);
@@ -150,11 +162,13 @@ export function SessionRecordingModule({
                     {active.user} ({active.role}) · Ticket {active.ticketRef} · File transfers: {active.fileTransfers} · Clipboard: {active.clipboardEvents}
                   </div>
                 </div>
-                {active.status === 'Live' && (
+                {(active.status === 'Live' || active.status === 'Flagged') && (
                   <button
                     type="button"
+                    disabled={!canTerminate}
+                    title={canTerminate ? 'Terminate active session' : permissionDeniedReason(currentOperator, 'session:terminate')}
                     onClick={() => handleTerminate(active)}
-                    className="px-3 py-1.5 text-xs font-medium bg-rose-600/20 hover:bg-rose-600/35 border border-rose-700 text-rose-300 rounded-lg inline-flex items-center gap-1.5 cursor-pointer"
+                    className="px-3 py-1.5 text-xs font-medium bg-rose-600/20 hover:bg-rose-600/35 border border-rose-700 text-rose-300 rounded-lg inline-flex items-center gap-1.5 cursor-pointer disabled:opacity-40 disabled:cursor-not-allowed"
                   >
                     <StopCircle size={13} /> Terminate Session
                   </button>

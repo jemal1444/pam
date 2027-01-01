@@ -8,12 +8,86 @@ import { fileURLToPath } from 'node:url';
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
 
-const PORT = Number(process.env.PORT || process.env.SERVER_PORT || 3000);
+const PORT = Number(process.env.PORT || process.env.SERVER_PORT || process.env.APP_PORT || 3000);
 const HOST = '0.0.0.0';
 const FRONTEND_ROOT = path.resolve(__dirname, 'frontend');
 const FRONTEND_DIST = path.resolve(FRONTEND_ROOT, 'dist');
 const PUBLIC_ROOT = path.resolve(__dirname, 'public');
-const IS_PROD = process.env.NODE_ENV === 'production';
+const IS_PROD = (process.env.APP_ENV || process.env.NODE_ENV) === 'production';
+
+function parseBoolEnv(name: string, fallback: boolean): boolean {
+  const raw = process.env[name]?.trim().toLowerCase();
+  if (raw === 'true' || raw === '1' || raw === 'yes') return true;
+  if (raw === 'false' || raw === '0' || raw === 'no') return false;
+  return fallback;
+}
+
+function parseIntEnv(name: string, fallback: number, min: number, max: number): number {
+  const parsed = Number.parseInt(process.env[name] ?? '', 10);
+  if (!Number.isFinite(parsed) || parsed < min || parsed > max) return fallback;
+  return parsed;
+}
+
+function isSecretConfigured(name: string): boolean {
+  const raw = process.env[name]?.trim() ?? '';
+  if (!raw) return false;
+  if (/^(REPLACE_WITH_|GENERATE_A_|CHANGEME|YOUR_)/i.test(raw)) return false;
+  return true;
+}
+
+const runtimeConfig = {
+  appName: process.env.APP_NAME?.trim() || 'BANK-PAM',
+  appEnv: process.env.APP_ENV?.trim() || (IS_PROD ? 'production' : 'development'),
+  appPort: PORT,
+  appBaseUrl: process.env.APP_BASE_URL?.trim() || 'https://pam.bank.local',
+  logLevel: (process.env.LOG_LEVEL?.trim() || 'INFO').toUpperCase(),
+  corsAllowedOrigins: (process.env.CORS_ALLOWED_ORIGINS || '')
+    .split(',')
+    .map((o) => o.trim())
+    .filter(Boolean),
+  db: {
+    host: process.env.DB_HOST?.trim() || '127.0.0.1',
+    port: parseIntEnv('DB_PORT', 5432, 1, 65535),
+    name: process.env.DB_NAME?.trim() || 'bank_pam',
+    username: process.env.DB_USERNAME?.trim() || 'pam_app',
+    passwordConfigured: isSecretConfigured('DB_PASSWORD'),
+  },
+  jwt: {
+    secretConfigured: isSecretConfigured('JWT_SECRET'),
+    expirationSeconds: parseIntEnv('JWT_EXPIRATION', 900, 60, 86400),
+  },
+  keycloak: {
+    url: process.env.KEYCLOAK_URL?.trim() || 'https://keycloak.bank.local',
+    realm: process.env.KEYCLOAK_REALM?.trim() || 'bank-pam',
+    clientId: process.env.KEYCLOAK_CLIENT_ID?.trim() || 'bank-pam-api',
+    clientSecretConfigured: isSecretConfigured('KEYCLOAK_CLIENT_SECRET'),
+  },
+  vault: {
+    addr: process.env.VAULT_ADDR?.trim() || 'https://vault.bank.local:8200',
+    tokenConfigured: isSecretConfigured('VAULT_TOKEN'),
+  },
+  redis: {
+    host: process.env.REDIS_HOST?.trim() || '127.0.0.1',
+    port: parseIntEnv('REDIS_PORT', 6379, 1, 65535),
+  },
+  aiServiceUrl: process.env.AI_SERVICE_URL?.trim() || 'http://127.0.0.1:8001',
+  siem: {
+    enabled: parseBoolEnv('SIEM_ENABLED', true),
+    elasticsearchUrl: process.env.ELASTICSEARCH_URL?.trim() || 'https://elastic.bank.local:9200',
+    apiKeyConfigured: isSecretConfigured('ELASTICSEARCH_API_KEY'),
+  },
+  auditRetentionDays: parseIntEnv('AUDIT_RETENTION_DAYS', 365, 30, 3650),
+  sessionRecording: {
+    enabled: parseBoolEnv('SESSION_RECORDING_ENABLED', true),
+    path: process.env.SESSION_RECORDING_PATH?.trim() || '/var/lib/bank-pam/recordings',
+  },
+  security: {
+    mfaRequired: parseBoolEnv('MFA_REQUIRED', true),
+    jitAccessEnabled: parseBoolEnv('JIT_ACCESS_ENABLED', true),
+    breakGlassEnabled: parseBoolEnv('BREAK_GLASS_ENABLED', true),
+  },
+};
+const allowedCorsSet = new Set(runtimeConfig.corsAllowedOrigins);
 
 const ALLOWED_PROTOCOLS = new Set([
   'SSH',
@@ -92,6 +166,16 @@ type VaultItem = {
   exposureDetected: boolean;
 };
 
+type ApprovalStep = {
+  stage: number;
+  label: string;
+  requiredRoles: string[];
+  status: 'PENDING' | 'APPROVED' | 'REJECTED';
+  approver: string | null;
+  decidedAt: string | null;
+  comment: string | null;
+};
+
 type RequestRecord = {
   id: string;
   assetId: string;
@@ -103,14 +187,43 @@ type RequestRecord = {
   requestedMinutes: number;
   accessLevel: 'READ_ONLY' | 'STANDARD_ADMIN' | 'ELEVATED_ROOT' | 'BREAK_GLASS';
   approvalChain: string;
+  approvalSteps: ApprovalStep[];
   riskLevel: 'LOW' | 'MEDIUM' | 'HIGH' | 'CRITICAL';
   status: 'PENDING' | 'APPROVED' | 'REJECTED' | 'REVOKED' | 'EXPIRED';
   approver: string | null;
   comment: string | null;
   isBreakGlass: boolean;
   slaRemainingMins: number;
+  slaExpiresAt: string | null;
   createdAt: string;
   expiresAt: string | null;
+};
+
+type ScheduleFrequency = 'DAILY' | 'WEEKLY' | 'MONTHLY';
+
+type RecurringSchedule = {
+  id: string;
+  name: string;
+  assetId: string;
+  assetName: string;
+  requester: string;
+  department: string;
+  ticketReference: string;
+  justification: string;
+  accessLevel: RequestRecord['accessLevel'];
+  frequency: ScheduleFrequency;
+  daysOfWeek: number[]; // 0=Sun..6=Sat (used for WEEKLY)
+  dayOfMonth: number; // 1..28 (used for MONTHLY)
+  startTimeUtc: string; // HH:MM
+  durationMinutes: number; // 5..240
+  endDate: string | null; // YYYY-MM-DD optional stop date
+  status: 'ACTIVE' | 'PAUSED';
+  approvalStatus: 'PENDING' | 'APPROVED' | 'REJECTED';
+  approvedBy: string | null;
+  lastRunAt: string | null;
+  nextRunAt: string;
+  runCount: number;
+  createdAt: string;
 };
 
 type SessionCommand = {
@@ -333,15 +446,221 @@ const initialVaultItems: VaultItem[] = [
 ];
 initialVaultItems.forEach((v) => vaultItems.set(v.id, v));
 
+function buildApprovalSteps(
+  category: string | undefined,
+  criticality: string | undefined,
+  environment: string | undefined,
+  isBreakGlass: boolean,
+): { chainLabel: string; steps: ApprovalStep[] } {
+  if (category === 'SWIFT') {
+    return {
+      chainLabel: 'SWIFT Security Officer + IS Security',
+      steps: [
+        { stage: 1, label: 'SWIFT Security Officer', requiredRoles: ['SWIFT Security Officer'], status: 'PENDING', approver: null, decidedAt: null, comment: null },
+        { stage: 2, label: 'IS Security Officer', requiredRoles: ['IS Security Officer', 'Access Approver'], status: 'PENDING', approver: null, decidedAt: null, comment: null },
+      ],
+    };
+  }
+  if (isBreakGlass) {
+    return {
+      chainLabel: 'IS Security Officer + Senior Approver',
+      steps: [
+        { stage: 1, label: 'IS Security Officer', requiredRoles: ['IS Security Officer', 'Access Approver'], status: 'PENDING', approver: null, decidedAt: null, comment: null },
+        { stage: 2, label: 'Dual-Custody Second Approver', requiredRoles: ['SWIFT Security Officer', 'IS Security Officer', 'PAM Security Administrator'], status: 'PENDING', approver: null, decidedAt: null, comment: null },
+      ],
+    };
+  }
+  if (criticality === 'CRITICAL' || environment === 'PROD') {
+    return {
+      chainLabel: 'System / Security Lead + IS Security',
+      steps: [
+        { stage: 1, label: 'Stage 1: Security Review', requiredRoles: ['IS Security Officer', 'Access Approver', 'SWIFT Security Officer'], status: 'PENDING', approver: null, decidedAt: null, comment: null },
+        { stage: 2, label: 'Stage 2: Final Approval', requiredRoles: ['IS Security Officer', 'Access Approver', 'SWIFT Security Officer'], status: 'PENDING', approver: null, decidedAt: null, comment: null },
+      ],
+    };
+  }
+  return {
+    chainLabel: 'Access Approver',
+    steps: [
+      { stage: 1, label: 'Stage 1: Standard Approval', requiredRoles: ['IS Security Officer', 'Access Approver', 'SWIFT Security Officer'], status: 'PENDING', approver: null, decidedAt: null, comment: null },
+    ],
+  };
+}
+
 const accessRequests = new Map<string, RequestRecord>();
 const initialRequests: RequestRecord[] = [
-  { id: 'req-101', assetId: 'ast-swf-01', assetName: 'SWIFT Alliance Access', requester: 'abebe.cbs', department: 'Core Banking', justification: 'Investigate delayed MT103 acknowledgement queue', ticketReference: 'CHG-2026-4410', requestedMinutes: 45, accessLevel: 'ELEVATED_ROOT', approvalChain: 'SWIFT Security Officer + IS Security', riskLevel: 'CRITICAL', status: 'PENDING', approver: null, comment: null, isBreakGlass: false, slaRemainingMins: 14, createdAt: nowIso(-16 * 60_000), expiresAt: null },
-  { id: 'req-102', assetId: 'ast-sec-01', assetName: 'DC FortiGate Perimeter FW', requester: 'yohannes.net', department: 'Network & Security', justification: 'Add IPS allowlist for DR replication subnet', ticketReference: 'CHG-2026-4418', requestedMinutes: 60, accessLevel: 'STANDARD_ADMIN', approvalChain: 'IS Security + Network Lead', riskLevel: 'HIGH', status: 'PENDING', approver: null, comment: null, isBreakGlass: false, slaRemainingMins: 28, createdAt: nowIso(-11 * 60_000), expiresAt: null },
-  { id: 'req-103', assetId: 'ast-cbs-02', assetName: 'CBS Primary Oracle RAC', requester: 'dawit.dba', department: 'Database Platform', justification: 'Emergency tablespace resize during EOD batch', ticketReference: 'INC-2026-9821', requestedMinutes: 30, accessLevel: 'BREAK_GLASS', approvalChain: 'IS Security + Head of IT Ops', riskLevel: 'CRITICAL', status: 'PENDING', approver: null, comment: null, isBreakGlass: true, slaRemainingMins: 6, createdAt: nowIso(-5 * 60_000), expiresAt: null },
-  { id: 'req-104', assetId: 'ast-cbs-01', assetName: 'T24 Core Banking App', requester: 'abebe.cbs', department: 'Core Banking', justification: 'Restart COB worker service on node 01', ticketReference: 'CHG-2026-4399', requestedMinutes: 90, accessLevel: 'STANDARD_ADMIN', approvalChain: 'System Owner + IS Security', riskLevel: 'HIGH', status: 'APPROVED', approver: 'sara.approver', comment: 'Approved within maintenance window.', isBreakGlass: false, slaRemainingMins: 0, createdAt: nowIso(-50 * 60_000), expiresAt: nowIso(40 * 60_000) },
-  { id: 'req-105', assetId: 'ast-app-01', assetName: 'Middleware Tomcat Cluster', requester: 'vnd.temenos01', department: 'External Vendor', justification: 'Apply hotfix patch for ISO 20022 parser', ticketReference: 'VND-2026-119', requestedMinutes: 60, accessLevel: 'STANDARD_ADMIN', approvalChain: 'Business Sponsor + IS Security', riskLevel: 'HIGH', status: 'APPROVED', approver: 'sara.approver', comment: 'IP allowlisted, recording mandatory.', isBreakGlass: false, slaRemainingMins: 0, createdAt: nowIso(-35 * 60_000), expiresAt: nowIso(25 * 60_000) },
-  { id: 'req-106', assetId: 'ast-uat-01', assetName: 'CBS UAT Database', requester: 'dawit.dba', department: 'Database Platform', justification: 'Validate quarterly index rebuild script', ticketReference: 'REQ-2026-7721', requestedMinutes: 120, accessLevel: 'READ_ONLY', approvalChain: 'Database Lead', riskLevel: 'LOW', status: 'APPROVED', approver: 'sara.approver', comment: 'Routine UAT validation.', isBreakGlass: false, slaRemainingMins: 0, createdAt: nowIso(-180 * 60_000), expiresAt: nowIso(-60 * 60_000) },
-  { id: 'req-107', assetId: 'ast-id-01', assetName: 'Active Directory DC-01', requester: 'solomon.legacy', department: 'Branch IT', justification: 'Unlock regional branch printer GPO', ticketReference: 'INC-2026-9701', requestedMinutes: 60, accessLevel: 'ELEVATED_ROOT', approvalChain: 'Identity Owner + IS Security', riskLevel: 'HIGH', status: 'REJECTED', approver: 'sara.approver', comment: 'Dormant account with MFA bypass risk. Recertify first.', isBreakGlass: false, slaRemainingMins: 0, createdAt: nowIso(-260 * 60_000), expiresAt: null },
+  {
+    id: 'req-101',
+    assetId: 'ast-swf-01',
+    assetName: 'SWIFT Alliance Access',
+    requester: 'abebe.cbs',
+    department: 'Core Banking',
+    justification: 'Investigate delayed MT103 acknowledgement queue',
+    ticketReference: 'CHG-2026-4410',
+    requestedMinutes: 45,
+    accessLevel: 'ELEVATED_ROOT',
+    approvalChain: 'SWIFT Security Officer + IS Security',
+    approvalSteps: [
+      { stage: 1, label: 'SWIFT Security Officer', requiredRoles: ['SWIFT Security Officer'], status: 'PENDING', approver: null, decidedAt: null, comment: null },
+      { stage: 2, label: 'IS Security Officer', requiredRoles: ['IS Security Officer', 'Access Approver'], status: 'PENDING', approver: null, decidedAt: null, comment: null },
+    ],
+    riskLevel: 'CRITICAL',
+    status: 'PENDING',
+    approver: null,
+    comment: null,
+    isBreakGlass: false,
+    slaRemainingMins: 14,
+    slaExpiresAt: nowIso(14 * 60_000),
+    createdAt: nowIso(-16 * 60_000),
+    expiresAt: null,
+  },
+  {
+    id: 'req-102',
+    assetId: 'ast-sec-01',
+    assetName: 'DC FortiGate Perimeter FW',
+    requester: 'yohannes.net',
+    department: 'Network & Security',
+    justification: 'Add IPS allowlist for DR replication subnet',
+    ticketReference: 'CHG-2026-4418',
+    requestedMinutes: 60,
+    accessLevel: 'STANDARD_ADMIN',
+    approvalChain: 'IS Security + Network Lead',
+    approvalSteps: [
+      { stage: 1, label: 'Stage 1: Security Review', requiredRoles: ['IS Security Officer', 'Access Approver', 'SWIFT Security Officer'], status: 'APPROVED', approver: 'hiwot.swift', decidedAt: nowIso(-4 * 60_000), comment: 'Change window verified with DR team.' },
+      { stage: 2, label: 'Stage 2: Final Approval', requiredRoles: ['IS Security Officer', 'Access Approver', 'SWIFT Security Officer'], status: 'PENDING', approver: null, decidedAt: null, comment: null },
+    ],
+    riskLevel: 'HIGH',
+    status: 'PENDING',
+    approver: null,
+    comment: null,
+    isBreakGlass: false,
+    slaRemainingMins: 28,
+    slaExpiresAt: nowIso(28 * 60_000),
+    createdAt: nowIso(-11 * 60_000),
+    expiresAt: null,
+  },
+  {
+    id: 'req-103',
+    assetId: 'ast-cbs-02',
+    assetName: 'CBS Primary Oracle RAC',
+    requester: 'dawit.dba',
+    department: 'Database Platform',
+    justification: 'Emergency tablespace resize during EOD batch',
+    ticketReference: 'INC-2026-9821',
+    requestedMinutes: 30,
+    accessLevel: 'BREAK_GLASS',
+    approvalChain: 'IS Security Officer + Senior Approver',
+    approvalSteps: [
+      { stage: 1, label: 'IS Security Officer', requiredRoles: ['IS Security Officer', 'Access Approver'], status: 'PENDING', approver: null, decidedAt: null, comment: null },
+      { stage: 2, label: 'Dual-Custody Second Approver', requiredRoles: ['SWIFT Security Officer', 'IS Security Officer', 'PAM Security Administrator'], status: 'PENDING', approver: null, decidedAt: null, comment: null },
+    ],
+    riskLevel: 'CRITICAL',
+    status: 'PENDING',
+    approver: null,
+    comment: null,
+    isBreakGlass: true,
+    slaRemainingMins: 6,
+    slaExpiresAt: nowIso(6 * 60_000),
+    createdAt: nowIso(-5 * 60_000),
+    expiresAt: null,
+  },
+  {
+    id: 'req-104',
+    assetId: 'ast-cbs-01',
+    assetName: 'T24 Core Banking App',
+    requester: 'abebe.cbs',
+    department: 'Core Banking',
+    justification: 'Restart COB worker service on node 01',
+    ticketReference: 'CHG-2026-4399',
+    requestedMinutes: 90,
+    accessLevel: 'STANDARD_ADMIN',
+    approvalChain: 'System Owner + IS Security',
+    approvalSteps: [
+      { stage: 1, label: 'Stage 1: Security Review', requiredRoles: ['IS Security Officer', 'Access Approver', 'SWIFT Security Officer'], status: 'APPROVED', approver: 'hiwot.swift', decidedAt: nowIso(-45 * 60_000), comment: 'Approved first gate.' },
+      { stage: 2, label: 'Stage 2: Final Approval', requiredRoles: ['IS Security Officer', 'Access Approver', 'SWIFT Security Officer'], status: 'APPROVED', approver: 'sara.approver', decidedAt: nowIso(-40 * 60_000), comment: 'Approved within maintenance window.' },
+    ],
+    riskLevel: 'HIGH',
+    status: 'APPROVED',
+    approver: 'sara.approver',
+    comment: 'Approved within maintenance window.',
+    isBreakGlass: false,
+    slaRemainingMins: 0,
+    slaExpiresAt: null,
+    createdAt: nowIso(-50 * 60_000),
+    expiresAt: nowIso(40 * 60_000),
+  },
+  {
+    id: 'req-105',
+    assetId: 'ast-app-01',
+    assetName: 'Middleware Tomcat Cluster',
+    requester: 'vnd.temenos01',
+    department: 'External Vendor',
+    justification: 'Apply hotfix patch for ISO 20022 parser',
+    ticketReference: 'VND-2026-119',
+    requestedMinutes: 60,
+    accessLevel: 'STANDARD_ADMIN',
+    approvalChain: 'Business Sponsor + IS Security',
+    approvalSteps: [
+      { stage: 1, label: 'Stage 1: Security Review', requiredRoles: ['IS Security Officer', 'Access Approver', 'SWIFT Security Officer'], status: 'APPROVED', approver: 'sara.approver', decidedAt: nowIso(-30 * 60_000), comment: 'IP allowlisted, recording mandatory.' },
+    ],
+    riskLevel: 'HIGH',
+    status: 'APPROVED',
+    approver: 'sara.approver',
+    comment: 'IP allowlisted, recording mandatory.',
+    isBreakGlass: false,
+    slaRemainingMins: 0,
+    slaExpiresAt: null,
+    createdAt: nowIso(-35 * 60_000),
+    expiresAt: nowIso(25 * 60_000),
+  },
+  {
+    id: 'req-106',
+    assetId: 'ast-uat-01',
+    assetName: 'CBS UAT Database',
+    requester: 'dawit.dba',
+    department: 'Database Platform',
+    justification: 'Validate quarterly index rebuild script',
+    ticketReference: 'REQ-2026-7721',
+    requestedMinutes: 120,
+    accessLevel: 'READ_ONLY',
+    approvalChain: 'Database Lead',
+    approvalSteps: [
+      { stage: 1, label: 'Stage 1: Standard Approval', requiredRoles: ['IS Security Officer', 'Access Approver', 'SWIFT Security Officer'], status: 'APPROVED', approver: 'sara.approver', decidedAt: nowIso(-175 * 60_000), comment: 'Routine UAT validation.' },
+    ],
+    riskLevel: 'LOW',
+    status: 'APPROVED',
+    approver: 'sara.approver',
+    comment: 'Routine UAT validation.',
+    isBreakGlass: false,
+    slaRemainingMins: 0,
+    slaExpiresAt: null,
+    createdAt: nowIso(-180 * 60_000),
+    expiresAt: nowIso(-60 * 60_000),
+  },
+  {
+    id: 'req-107',
+    assetId: 'ast-id-01',
+    assetName: 'Active Directory DC-01',
+    requester: 'solomon.legacy',
+    department: 'Branch IT',
+    justification: 'Unlock regional branch printer GPO',
+    ticketReference: 'INC-2026-9701',
+    requestedMinutes: 60,
+    accessLevel: 'ELEVATED_ROOT',
+    approvalChain: 'Identity Owner + IS Security',
+    approvalSteps: [
+      { stage: 1, label: 'Stage 1: Security Review', requiredRoles: ['IS Security Officer', 'Access Approver', 'SWIFT Security Officer'], status: 'REJECTED', approver: 'sara.approver', decidedAt: nowIso(-250 * 60_000), comment: 'Dormant account with MFA bypass risk. Recertify first.' },
+    ],
+    riskLevel: 'HIGH',
+    status: 'REJECTED',
+    approver: 'sara.approver',
+    comment: 'Dormant account with MFA bypass risk. Recertify first.',
+    isBreakGlass: false,
+    slaRemainingMins: 0,
+    slaExpiresAt: null,
+    createdAt: nowIso(-260 * 60_000),
+    expiresAt: null,
+  },
 ];
 initialRequests.forEach((r) => accessRequests.set(r.id, r));
 
@@ -543,6 +862,142 @@ appendAudit('pam-gw-vendor', 'FILE_TRANSFER_BLOCKED', 'SESSION', 'ses-9038', 'IS
 appendAudit('vault-engine', 'ROTATION_FAILED', 'SECRET_REF', 'vlt-5', 'SWIFT CSP / PCI DSS', 'Automated rotation failed for fg_super_admin on fg-dc-prd-01; reuse alert triggered.');
 appendAudit('hiwot.swift', 'POLICY_VERIFIED', 'SWIFT_PROFILE', 'ast-swf-01', 'SWIFT CSP', 'Verified isolated gateway routing and dual-custody enforcement on Alliance Access.');
 
+const initialNetworkChanges: NetworkChange[] = networkChanges.map((n) => ({ ...n }));
+const initialContainmentLog: ContainmentAction[] = containmentLog.map((c) => ({ ...c }));
+const initialAuditLog: AuditEvent[] = auditLog.map((a) => ({ ...a }));
+
+function computeNextRunAt(
+  frequency: ScheduleFrequency,
+  startTimeUtc: string,
+  daysOfWeek: number[],
+  dayOfMonth: number,
+  endDate: string | null,
+  fromDate = new Date(),
+): string {
+  const [hStr, mStr] = startTimeUtc.split(':');
+  const hour = Number.parseInt(hStr ?? '2', 10);
+  const minute = Number.parseInt(mStr ?? '0', 10);
+  const safeHour = Number.isFinite(hour) && hour >= 0 && hour <= 23 ? hour : 2;
+  const safeMin = Number.isFinite(minute) && minute >= 0 && minute <= 59 ? minute : 0;
+
+  const candidate = new Date(fromDate.getTime());
+  candidate.setUTCSeconds(0, 0);
+  candidate.setUTCHours(safeHour, safeMin, 0, 0);
+
+  if (frequency === 'DAILY') {
+    if (candidate.getTime() <= fromDate.getTime()) {
+      candidate.setUTCDate(candidate.getUTCDate() + 1);
+    }
+  } else if (frequency === 'WEEKLY') {
+    const validDays = daysOfWeek.length > 0 ? daysOfWeek.filter((d) => d >= 0 && d <= 6) : [6];
+    for (let offset = 0; offset <= 7; offset += 1) {
+      const test = new Date(candidate.getTime());
+      test.setUTCDate(candidate.getUTCDate() + offset);
+      if (validDays.includes(test.getUTCDay()) && test.getTime() > fromDate.getTime()) {
+        candidate.setTime(test.getTime());
+        break;
+      }
+    }
+    if (candidate.getTime() <= fromDate.getTime()) {
+      candidate.setUTCDate(candidate.getUTCDate() + 7);
+    }
+  } else {
+    const safeDom = Math.min(28, Math.max(1, dayOfMonth || 1));
+    candidate.setUTCDate(safeDom);
+    if (candidate.getTime() <= fromDate.getTime()) {
+      candidate.setUTCMonth(candidate.getUTCMonth() + 1);
+      candidate.setUTCDate(safeDom);
+    }
+  }
+
+  if (endDate && /^\d{4}-\d{2}-\d{2}$/.test(endDate)) {
+    const endMs = new Date(`${endDate}T23:59:59.000Z`).getTime();
+    if (candidate.getTime() > endMs) {
+      return `${endDate}T${String(safeHour).padStart(2, '0')}:${String(safeMin).padStart(2, '0')}:00.000Z`;
+    }
+  }
+  return candidate.toISOString();
+}
+
+const initialSchedules: RecurringSchedule[] = [
+  {
+    id: 'sch-1',
+    name: 'Nightly CBS EOD Batch Health Check',
+    assetId: 'ast-cbs-01',
+    assetName: 'CBS Core App Node 01',
+    requester: 'abebe.cbs',
+    department: 'Core Banking',
+    ticketReference: 'MNT-2027-0104',
+    justification: 'Automated pre-authorized maintenance window for end-of-day posting verification and batch checkpoint review.',
+    accessLevel: 'STANDARD_ADMIN',
+    frequency: 'DAILY',
+    daysOfWeek: [0, 1, 2, 3, 4, 5, 6],
+    dayOfMonth: 1,
+    startTimeUtc: '22:30',
+    durationMinutes: 45,
+    endDate: '2027-12-31',
+    status: 'ACTIVE',
+    approvalStatus: 'APPROVED',
+    approvedBy: 'sara.approver',
+    lastRunAt: nowIso(-24 * 60 * 60_000),
+    nextRunAt: computeNextRunAt('DAILY', '22:30', [0, 1, 2, 3, 4, 5, 6], 1, '2027-12-31'),
+    runCount: 18,
+    createdAt: nowIso(-19 * 24 * 60 * 60_000),
+  },
+  {
+    id: 'sch-2',
+    name: 'Weekly Oracle Tablespace Maintenance',
+    assetId: 'ast-db-01',
+    assetName: 'CBS Oracle Primary DB',
+    requester: 'dawit.dba',
+    department: 'Database Ops',
+    ticketReference: 'MNT-2027-0211',
+    justification: 'Routine weekend redo-log archival review, tablespace threshold tuning, and index health checks.',
+    accessLevel: 'STANDARD_ADMIN',
+    frequency: 'WEEKLY',
+    daysOfWeek: [6],
+    dayOfMonth: 1,
+    startTimeUtc: '02:00',
+    durationMinutes: 120,
+    endDate: '2027-06-30',
+    status: 'ACTIVE',
+    approvalStatus: 'PENDING',
+    approvedBy: null,
+    lastRunAt: null,
+    nextRunAt: computeNextRunAt('WEEKLY', '02:00', [6], 1, '2027-06-30'),
+    runCount: 0,
+    createdAt: nowIso(-2 * 24 * 60 * 60_000),
+  },
+  {
+    id: 'sch-3',
+    name: 'Monthly FortiGate Signature & Rule Audit',
+    assetId: 'ast-net-01',
+    assetName: 'Core Perimeter Firewall',
+    requester: 'yohannes.net',
+    department: 'Network Security',
+    ticketReference: 'MNT-2027-0309',
+    justification: 'Scheduled monthly inspection of IPS signatures, jump-subnet ACL drift, and DR vault replication policy.',
+    accessLevel: 'READ_ONLY',
+    frequency: 'MONTHLY',
+    daysOfWeek: [],
+    dayOfMonth: 1,
+    startTimeUtc: '03:00',
+    durationMinutes: 60,
+    endDate: '2027-12-31',
+    status: 'ACTIVE',
+    approvalStatus: 'APPROVED',
+    approvedBy: 'sara.approver',
+    lastRunAt: nowIso(-30 * 24 * 60 * 60_000),
+    nextRunAt: computeNextRunAt('MONTHLY', '03:00', [], 1, '2027-12-31'),
+    runCount: 4,
+    createdAt: nowIso(-120 * 24 * 60 * 60_000),
+  },
+];
+
+const recurringSchedules = new Map<string, RecurringSchedule>(
+  initialSchedules.map((s) => [s.id, { ...s, daysOfWeek: [...s.daysOfWeek] }]),
+);
+
 // ==========================================
 // Express Server Setup
 // ==========================================
@@ -550,16 +1005,104 @@ const app = express();
 app.disable('x-powered-by');
 app.use(express.json({ limit: '1mb' }));
 
-// Security headers mirroring SecurityConfig.java
-app.use((_req, res, next) => {
+// Security headers mirroring SecurityConfig.java and strict CORS allowlist
+app.use((req, res, next) => {
   res.setHeader('X-Content-Type-Options', 'nosniff');
   res.setHeader('X-Frame-Options', 'DENY');
+  const origin = req.headers.origin;
+  if (typeof origin === 'string' && allowedCorsSet.has(origin)) {
+    res.setHeader('Access-Control-Allow-Origin', origin);
+    res.setHeader('Vary', 'Origin');
+    res.setHeader('Access-Control-Allow-Methods', 'GET,POST,PUT,DELETE,OPTIONS');
+    res.setHeader('Access-Control-Allow-Headers', 'Content-Type,Authorization,x-user-subject');
+    if (req.method === 'OPTIONS') {
+      res.status(204).end();
+      return;
+    }
+  }
   next();
 });
 
 // Serve user-attached reference architecture diagrams from /public/assets
 if (fs.existsSync(PUBLIC_ROOT)) {
   app.use('/assets', express.static(path.join(PUBLIC_ROOT, 'assets')));
+}
+
+// ==========================================
+// RBAC Policy Enforcement Matrix
+// ==========================================
+type PermissionKey =
+  | 'assets:manage'
+  | 'users:manage'
+  | 'vault:manage'
+  | 'vault:rotate'
+  | 'vault:checkout'
+  | 'jit:request'
+  | 'jit:approve'
+  | 'jit:revoke'
+  | 'session:launch'
+  | 'session:terminate'
+  | 'ueba:triage'
+  | 'network:propose'
+  | 'network:approve'
+  | 'vendors:manage'
+  | 'siem:contain'
+  | 'audit:export';
+
+const OPERATOR_ROLES: Record<string, string[]> = {
+  'sara.approver': ['IS Security Officer', 'Access Approver'],
+  'abebe.cbs': ['CBS Administrator', 'Access Requester'],
+  'hiwot.swift': ['SWIFT Security Officer', 'Access Approver'],
+  'mulu.soc': ['SOC Analyst', 'PAM Security Administrator'],
+  'tigist.audit': ['Internal Auditor'],
+};
+
+const ROLE_PERMISSIONS: Record<string, PermissionKey[]> = {
+  'IS Security Officer': ['assets:manage', 'users:manage', 'vault:manage', 'vault:rotate', 'vault:checkout', 'jit:request', 'jit:approve', 'jit:revoke', 'session:launch', 'session:terminate', 'ueba:triage', 'network:propose', 'network:approve', 'vendors:manage', 'siem:contain', 'audit:export'],
+  'Access Approver': ['jit:approve', 'jit:revoke', 'network:approve', 'audit:export'],
+  'SWIFT Security Officer': ['vault:rotate', 'vault:checkout', 'jit:request', 'jit:approve', 'jit:revoke', 'session:launch', 'vendors:manage', 'audit:export'],
+  'CBS Administrator': ['vault:checkout', 'jit:request', 'session:launch'],
+  'Access Requester': ['vault:checkout', 'jit:request', 'session:launch'],
+  'SOC Analyst': ['session:terminate', 'ueba:triage', 'siem:contain', 'network:approve', 'audit:export'],
+  'PAM Security Administrator': ['assets:manage', 'vault:manage', 'vault:rotate', 'network:propose', 'vendors:manage', 'session:terminate', 'ueba:triage', 'siem:contain', 'audit:export'],
+  'Internal Auditor': ['audit:export'],
+};
+
+function getOperatorRoles(subject: string): string[] {
+  if (OPERATOR_ROLES[subject]) return OPERATOR_ROLES[subject];
+  const matched = Array.from(users.values()).find((u) => u.username === subject);
+  return matched ? matched.roles : ['Access Requester'];
+}
+
+function hasPermission(subject: string, perm: PermissionKey): boolean {
+  const roles = getOperatorRoles(subject);
+  return roles.some((role) => (ROLE_PERMISSIONS[role] ?? []).includes(perm));
+}
+
+function requirePermission(req: Request, res: Response, perm: PermissionKey, fallback: string): string | null {
+  const subject = getSubject(req, fallback);
+  if (!hasPermission(subject, perm)) {
+    res.status(403).json({
+      error: `RBAC denied: ${subject} (${getOperatorRoles(subject).join(', ')}) lacks "${perm}" permission.`,
+    });
+    return null;
+  }
+  return subject;
+}
+
+let stateRevision = 0;
+
+function bumpRevision() {
+  stateRevision += 1;
+}
+
+function expireStaleRequests() {
+  const now = Date.now();
+  for (const r of accessRequests.values()) {
+    if (r.status === 'APPROVED' && r.expiresAt && new Date(r.expiresAt).getTime() <= now) {
+      r.status = 'EXPIRED';
+    }
+  }
 }
 
 function getSubject(req: Request, fallback: string): string {
@@ -570,13 +1113,186 @@ function getSubject(req: Request, fallback: string): string {
   return fallback;
 }
 
+// Snapshot export/restore for client localStorage backup
+app.get('/api/v1/state/export', (_req: Request, res: Response) => {
+  expireStaleRequests();
+  res.json({
+    version: 2,
+    revision: stateRevision,
+    updatedAt: nowIso(),
+    assets: Array.from(assets.values()),
+    users: Array.from(users.values()),
+    vaultItems: Array.from(vaultItems.values()),
+    accessRequests: Array.from(accessRequests.values()),
+    sessions: Array.from(sessions.values()),
+    riskBehaviors: Array.from(riskBehaviors.values()),
+    vendors: Array.from(vendors.values()),
+    networkChanges,
+    containmentLog,
+    auditLog,
+    recurringSchedules: Array.from(recurringSchedules.values()),
+  });
+});
+
+app.post('/api/v1/state/restore', (req: Request, res: Response) => {
+  const payload = req.body;
+  if (!payload || typeof payload !== 'object' || stateRevision > 0) {
+    res.json({ restored: false, revision: stateRevision });
+    return;
+  }
+  if (Array.isArray(payload.assets) && payload.assets.length > 0) {
+    assets.clear();
+    payload.assets.forEach((a: Asset) => { if (a?.id) assets.set(a.id, a); });
+  }
+  if (Array.isArray(payload.users) && payload.users.length > 0) {
+    users.clear();
+    payload.users.forEach((u: PamUser) => { if (u?.id) users.set(u.id, u); });
+  }
+  if (Array.isArray(payload.vaultItems) && payload.vaultItems.length > 0) {
+    vaultItems.clear();
+    payload.vaultItems.forEach((v: VaultItem) => { if (v?.id) vaultItems.set(v.id, v); });
+  }
+  if (Array.isArray(payload.accessRequests) && payload.accessRequests.length > 0) {
+    accessRequests.clear();
+    payload.accessRequests.forEach((r: RequestRecord) => {
+      if (r?.id) {
+        if (!Array.isArray(r.approvalSteps)) {
+          const built = buildApprovalSteps(undefined, r.riskLevel, 'PROD', Boolean(r.isBreakGlass));
+          r.approvalSteps = built.steps;
+        }
+        accessRequests.set(r.id, r);
+      }
+    });
+  }
+  if (Array.isArray(payload.sessions) && payload.sessions.length > 0) {
+    sessions.clear();
+    payload.sessions.forEach((s: RecordedSession) => { if (s?.id) sessions.set(s.id, s); });
+  }
+  if (Array.isArray(payload.riskBehaviors) && payload.riskBehaviors.length > 0) {
+    riskBehaviors.clear();
+    payload.riskBehaviors.forEach((b: RiskBehaviorRecord) => { if (b?.id) riskBehaviors.set(b.id, b); });
+  }
+  if (Array.isArray(payload.vendors) && payload.vendors.length > 0) {
+    vendors.clear();
+    payload.vendors.forEach((v: VendorAccess) => { if (v?.id) vendors.set(v.id, v); });
+  }
+  if (Array.isArray(payload.networkChanges) && payload.networkChanges.length > 0) {
+    networkChanges.length = 0;
+    networkChanges.push(...payload.networkChanges);
+  }
+  if (Array.isArray(payload.containmentLog) && payload.containmentLog.length > 0) {
+    containmentLog.length = 0;
+    containmentLog.push(...payload.containmentLog);
+  }
+  if (Array.isArray(payload.auditLog) && payload.auditLog.length > 0) {
+    auditLog.length = 0;
+    auditLog.push(...payload.auditLog);
+  }
+  if (Array.isArray(payload.recurringSchedules) && payload.recurringSchedules.length > 0) {
+    recurringSchedules.clear();
+    payload.recurringSchedules.forEach((s: RecurringSchedule) => {
+      if (s?.id) recurringSchedules.set(s.id, s);
+    });
+  }
+  bumpRevision();
+  res.json({ restored: true, revision: stateRevision });
+});
+
+app.post('/api/v1/state/reset', (req: Request, res: Response) => {
+  const actor = requirePermission(req, res, 'assets:manage', 'sara.approver');
+  if (!actor) return;
+  assets.clear();
+  initialAssets.forEach((a) => assets.set(a.id, { ...a }));
+  users.clear();
+  initialUsers.forEach((u) => users.set(u.id, { ...u, roles: [...u.roles] }));
+  vaultItems.clear();
+  initialVaultItems.forEach((v) => vaultItems.set(v.id, { ...v }));
+  accessRequests.clear();
+  initialRequests.forEach((r) => accessRequests.set(r.id, { ...r, approvalSteps: r.approvalSteps.map((s) => ({ ...s })) }));
+  sessions.clear();
+  initialSessions.forEach((s) => sessions.set(s.id, { ...s, commands: s.commands.map((c) => ({ ...c })) }));
+  riskBehaviors.clear();
+  initialBehaviors.forEach((b) => riskBehaviors.set(b.id, { ...b, flags: { ...b.flags }, reasons: [...b.reasons] }));
+  vendors.clear();
+  initialVendors.forEach((v) => vendors.set(v.id, { ...v, allowedIps: [...v.allowedIps], targetSystems: [...v.targetSystems] }));
+  networkChanges.length = 0;
+  networkChanges.push(...initialNetworkChanges.map((n) => ({ ...n })));
+  containmentLog.length = 0;
+  containmentLog.push(...initialContainmentLog.map((c) => ({ ...c })));
+  auditLog.length = 0;
+  auditLog.push(...initialAuditLog.map((a) => ({ ...a })));
+  recurringSchedules.clear();
+  initialSchedules.forEach((s) => recurringSchedules.set(s.id, { ...s, daysOfWeek: [...s.daysOfWeek] }));
+  stateRevision = 0;
+  appendAudit(actor, 'STATE_RESET', 'SYSTEM', 'seed-data', 'ISO 27001', 'Workspace reset to baseline enterprise seed dataset.');
+  res.json({ reset: true });
+});
+
 // Health
 app.get('/api/v1/health', (_req: Request, res: Response) => {
-  res.json({ status: 'UP', service: 'bank-pam-api', modules: 15, timestamp: nowIso() });
+  res.json({
+    status: 'UP',
+    service: runtimeConfig.appName.toLowerCase(),
+    appEnv: runtimeConfig.appEnv,
+    modules: 15,
+    timestamp: nowIso(),
+  });
+});
+
+// Non-secret runtime configuration metadata (never exposes passwords, tokens, or API keys)
+app.get('/api/v1/config/runtime', (_req: Request, res: Response) => {
+  res.json({
+    appName: runtimeConfig.appName,
+    appEnv: runtimeConfig.appEnv,
+    appBaseUrl: runtimeConfig.appBaseUrl,
+    logLevel: runtimeConfig.logLevel,
+    auditRetentionDays: runtimeConfig.auditRetentionDays,
+    jwtExpirationSeconds: runtimeConfig.jwt.expirationSeconds,
+    features: {
+      mfaRequired: runtimeConfig.security.mfaRequired,
+      jitAccessEnabled: runtimeConfig.security.jitAccessEnabled,
+      breakGlassEnabled: runtimeConfig.security.breakGlassEnabled,
+      siemEnabled: runtimeConfig.siem.enabled,
+      sessionRecordingEnabled: runtimeConfig.sessionRecording.enabled,
+    },
+    integrations: {
+      postgresql: {
+        host: runtimeConfig.db.host,
+        port: runtimeConfig.db.port,
+        database: runtimeConfig.db.name,
+        username: runtimeConfig.db.username,
+        credentialsConfigured: runtimeConfig.db.passwordConfigured,
+      },
+      jwt: { secretConfigured: runtimeConfig.jwt.secretConfigured },
+      keycloak: {
+        url: runtimeConfig.keycloak.url,
+        realm: runtimeConfig.keycloak.realm,
+        clientId: runtimeConfig.keycloak.clientId,
+        credentialsConfigured: runtimeConfig.keycloak.clientSecretConfigured,
+      },
+      vault: {
+        addr: runtimeConfig.vault.addr,
+        credentialsConfigured: runtimeConfig.vault.tokenConfigured,
+      },
+      redis: { host: runtimeConfig.redis.host, port: runtimeConfig.redis.port },
+      aiService: { url: runtimeConfig.aiServiceUrl },
+      elasticsearch: {
+        enabled: runtimeConfig.siem.enabled,
+        url: runtimeConfig.siem.elasticsearchUrl,
+        credentialsConfigured: runtimeConfig.siem.apiKeyConfigured,
+      },
+      sessionRecording: {
+        enabled: runtimeConfig.sessionRecording.enabled,
+        path: runtimeConfig.sessionRecording.path,
+      },
+      corsAllowedOrigins: runtimeConfig.corsAllowedOrigins,
+    },
+  });
 });
 
 // Consolidated overview telemetry snapshot
 app.get('/api/v1/overview', (_req: Request, res: Response) => {
+  expireStaleRequests();
   const allAssets = Array.from(assets.values());
   const allUsers = Array.from(users.values());
   const allReqs = Array.from(accessRequests.values());
@@ -623,6 +1339,8 @@ app.get('/api/v1/assets', (_req: Request, res: Response) => {
 });
 
 app.post('/api/v1/assets', (req: Request, res: Response) => {
+  const actor = requirePermission(req, res, 'assets:manage', 'sara.approver');
+  if (!actor) return;
   const body = req.body ?? {};
   const name = typeof body.name === 'string' ? body.name.trim() : '';
   const hostname = typeof body.hostname === 'string' ? body.hostname.trim() : '';
@@ -660,12 +1378,13 @@ app.post('/api/v1/assets', (req: Request, res: Response) => {
     lastScanned: 'Just now',
   };
   assets.set(asset.id, asset);
-  appendAudit(getSubject(req, 'sara.approver'), 'ASSET_REGISTERED', 'ASSET', asset.id, 'ISO 27001', `Registered ${asset.category} asset ${asset.name} (${asset.hostname}).`);
+  bumpRevision();
+  appendAudit(actor, 'ASSET_REGISTERED', 'ASSET', asset.id, 'ISO 27001', `Registered ${asset.category} asset ${asset.name} (${asset.hostname}).`);
   res.status(201).json(asset);
 });
 
 app.get('/api/v1/assets/:id', (req: Request, res: Response) => {
-  const asset = assets.get(req.params.id);
+  const asset = assets.get(req.params.id as string);
   if (!asset) {
     res.status(404).json({ error: 'Asset not found' });
     return;
@@ -709,13 +1428,18 @@ app.post('/api/v1/users', (req: Request, res: Response) => {
     createdAt: new Date().toISOString().slice(0, 10),
     recertified: true,
   };
+  const actor = requirePermission(req, res, 'users:manage', 'sara.approver');
+  if (!actor) return;
   users.set(user.id, user);
-  appendAudit(getSubject(req, 'sara.approver'), 'USER_PROVISIONED', 'IDENTITY', user.username, 'NBE / INSA', `Provisioned privileged identity ${user.username} with roles: ${roles.join(', ')}.`);
+  bumpRevision();
+  appendAudit(actor, 'USER_PROVISIONED', 'IDENTITY', user.username, 'NBE / INSA', `Provisioned privileged identity ${user.username} with roles: ${roles.join(', ')}.`);
   res.status(201).json(user);
 });
 
 app.post('/api/v1/users/:id/status', (req: Request, res: Response) => {
-  const user = users.get(req.params.id);
+  const actor = requirePermission(req, res, 'users:manage', 'sara.approver');
+  if (!actor) return;
+  const user = users.get(req.params.id as string);
   if (!user) {
     res.status(404).json({ error: 'User not found' });
     return;
@@ -727,7 +1451,8 @@ app.post('/api/v1/users/:id/status', (req: Request, res: Response) => {
   }
   user.status = nextStatus;
   if (nextStatus === 'Active') user.recertified = true;
-  appendAudit(getSubject(req, 'sara.approver'), 'USER_STATUS_CHANGED', 'IDENTITY', user.username, 'ISO 27001', `Updated ${user.username} lifecycle status to ${nextStatus}.`);
+  bumpRevision();
+  appendAudit(actor, 'USER_STATUS_CHANGED', 'IDENTITY', user.username, 'ISO 27001', `Updated ${user.username} lifecycle status to ${nextStatus}.`);
   res.json(user);
 });
 
@@ -736,8 +1461,74 @@ app.get('/api/v1/vault', (_req: Request, res: Response) => {
   res.json(Array.from(vaultItems.values()));
 });
 
+app.post('/api/v1/vault', (req: Request, res: Response) => {
+  const actor = requirePermission(req, res, 'vault:manage', 'sara.approver');
+  if (!actor) return;
+  const body = req.body ?? {};
+  const vaultName = typeof body.vaultName === 'string' && body.vaultName.trim() ? body.vaultName.trim() : '_GlobalPA';
+  const accountName = typeof body.accountName === 'string' ? body.accountName.trim() : '';
+  const targetHost = typeof body.targetHost === 'string' ? body.targetHost.trim() : '';
+  const owner = typeof body.owner === 'string' && body.owner.trim() ? body.owner.trim() : 'IS Security';
+  const rotationPolicy = typeof body.rotationPolicy === 'string' && body.rotationPolicy.trim() ? body.rotationPolicy.trim() : '30d Auto-Rotate';
+  const validTypes = ['Password', 'SSH Key', 'DB Service', 'API Token', 'Network Secret', 'Dynamic Lease'];
+  const credentialType = (validTypes.includes(body.credentialType) ? body.credentialType : 'Password') as VaultItem['credentialType'];
+  if (!accountName || !targetHost) {
+    res.status(400).json({ error: 'accountName and targetHost are required' });
+    return;
+  }
+  const safeVault = vaultName.toLowerCase().replace(/[^a-z0-9_-]/g, '-');
+  const safeAcct = accountName.toLowerCase().replace(/[^a-z0-9_-]/g, '_');
+  const item: VaultItem = {
+    id: `vlt-${crypto.randomUUID().slice(0, 6)}`,
+    vaultName,
+    accountName,
+    targetHost,
+    secretRef: `vault://${safeVault}/${safeAcct}#v1`,
+    credentialType,
+    owner,
+    rotationPolicy,
+    lastRotated: 'Just now',
+    nextRotation: rotationPolicy.includes('7d') ? 'in 7d' : rotationPolicy.includes('14d') ? 'in 14d' : 'in 30d',
+    rotationStatus: 'Compliant',
+    checkedOutBy: null,
+    checkoutExpires: null,
+    accessCount30d: 0,
+    exposureDetected: false,
+  };
+  vaultItems.set(item.id, item);
+  bumpRevision();
+  appendAudit(actor, 'CREDENTIAL_CREATED', 'SECRET_REF', item.accountName, 'PCI DSS / ISO 27001', `Sealed new ${item.credentialType} reference ${item.secretRef} in vault ${item.vaultName}.`);
+  res.status(201).json(item);
+});
+
+app.put('/api/v1/vault/:id', (req: Request, res: Response) => {
+  const actor = requirePermission(req, res, 'vault:manage', 'sara.approver');
+  if (!actor) return;
+  const item = vaultItems.get(req.params.id as string);
+  if (!item) {
+    res.status(404).json({ error: 'Vault entry not found' });
+    return;
+  }
+  const body = req.body ?? {};
+  const validTypes = ['Password', 'SSH Key', 'DB Service', 'API Token', 'Network Secret', 'Dynamic Lease'];
+  const validRot = ['Compliant', 'Due Soon', 'Failed'];
+  if (typeof body.vaultName === 'string' && body.vaultName.trim()) item.vaultName = body.vaultName.trim();
+  if (typeof body.accountName === 'string' && body.accountName.trim()) item.accountName = body.accountName.trim();
+  if (typeof body.targetHost === 'string' && body.targetHost.trim()) item.targetHost = body.targetHost.trim();
+  if (typeof body.owner === 'string' && body.owner.trim()) item.owner = body.owner.trim();
+  if (typeof body.rotationPolicy === 'string' && body.rotationPolicy.trim()) item.rotationPolicy = body.rotationPolicy.trim();
+  if (validTypes.includes(body.credentialType)) item.credentialType = body.credentialType;
+  if (validRot.includes(body.rotationStatus)) item.rotationStatus = body.rotationStatus;
+  if (typeof body.exposureDetected === 'boolean') item.exposureDetected = body.exposureDetected;
+  bumpRevision();
+  appendAudit(actor, 'CREDENTIAL_UPDATED', 'SECRET_REF', item.accountName, 'PCI DSS / ISO 27001', `Updated governance policy for ${item.accountName} (${item.vaultName}).`);
+  res.json(item);
+});
+
 app.post('/api/v1/vault/:id/rotate', (req: Request, res: Response) => {
-  const item = vaultItems.get(req.params.id);
+  const actor = requirePermission(req, res, 'vault:rotate', 'sara.approver');
+  if (!actor) return;
+  const item = vaultItems.get(req.params.id as string);
   if (!item) {
     res.status(404).json({ error: 'Vault entry not found' });
     return;
@@ -749,17 +1540,19 @@ app.post('/api/v1/vault/:id/rotate', (req: Request, res: Response) => {
   item.nextRotation = item.rotationPolicy.includes('7d') ? 'in 7d' : item.rotationPolicy.includes('14d') ? 'in 14d' : 'in 30d';
   item.rotationStatus = 'Compliant';
   item.exposureDetected = false;
-  appendAudit(getSubject(req, 'vault-engine'), 'CREDENTIAL_ROTATED', 'SECRET_REF', item.accountName, 'PCI DSS / SWIFT CSP', `Rotated credential ${item.accountName} on ${item.targetHost} to version v${nextVer}.`);
+  bumpRevision();
+  appendAudit(actor, 'CREDENTIAL_ROTATED', 'SECRET_REF', item.accountName, 'PCI DSS / SWIFT CSP', `Rotated credential ${item.accountName} on ${item.targetHost} to version v${nextVer}.`);
   res.json(item);
 });
 
 app.post('/api/v1/vault/:id/checkout', (req: Request, res: Response) => {
-  const item = vaultItems.get(req.params.id);
+  const operator = requirePermission(req, res, 'vault:checkout', 'abebe.cbs');
+  if (!operator) return;
+  const item = vaultItems.get(req.params.id as string);
   if (!item) {
     res.status(404).json({ error: 'Vault entry not found' });
     return;
   }
-  const operator = getSubject(req, 'abebe.cbs');
   if (item.checkedOutBy) {
     item.checkedOutBy = null;
     item.checkoutExpires = null;
@@ -770,15 +1563,19 @@ app.post('/api/v1/vault/:id/checkout', (req: Request, res: Response) => {
     item.accessCount30d += 1;
     appendAudit(operator, 'CREDENTIAL_CHECKOUT', 'SECRET_REF', item.accountName, 'ISO 27001', `JIT gateway checkout issued for ${item.accountName} (secret never exposed to browser).`);
   }
+  bumpRevision();
   res.json(item);
 });
 
-// Access Requests (JIT Maker-Checker with Self-Approval Prevention)
+// Access Requests (Multi-Level JIT Maker-Checker with Self-Approval Prevention & Live Expiry)
 app.get('/api/v1/access-requests', (_req: Request, res: Response) => {
+  expireStaleRequests();
   res.json(Array.from(accessRequests.values()));
 });
 
 app.post('/api/v1/access-requests', (req: Request, res: Response) => {
+  const requester = requirePermission(req, res, 'jit:request', 'abebe.cbs');
+  if (!requester) return;
   const body = req.body ?? {};
   const assetId = typeof body.assetId === 'string' ? body.assetId.trim() : '';
   const justification = typeof body.justification === 'string' ? body.justification.trim() : '';
@@ -788,6 +1585,15 @@ app.post('/api/v1/access-requests', (req: Request, res: Response) => {
     : 'STANDARD_ADMIN') as RequestRecord['accessLevel'];
   const requestedMinutes = Number(body.requestedMinutes);
   const isBreakGlass = Boolean(body.isBreakGlass || accessLevel === 'BREAK_GLASS');
+
+  if (!runtimeConfig.security.jitAccessEnabled) {
+    res.status(503).json({ error: 'JIT access requests are currently disabled by configuration (JIT_ACCESS_ENABLED=false).' });
+    return;
+  }
+  if (isBreakGlass && !runtimeConfig.security.breakGlassEnabled) {
+    res.status(403).json({ error: 'Break-glass emergency access is currently disabled by configuration (BREAK_GLASS_ENABLED=false).' });
+    return;
+  }
 
   if (!assetId || !justification || !ticketReference) {
     res.status(400).json({ error: 'assetId, justification, and ticketReference are required' });
@@ -799,7 +1605,6 @@ app.post('/api/v1/access-requests', (req: Request, res: Response) => {
   }
 
   const asset = assets.get(assetId);
-  const requester = getSubject(req, 'abebe.cbs');
   const riskLevel: RequestRecord['riskLevel'] =
     isBreakGlass || asset?.category === 'SWIFT'
       ? 'CRITICAL'
@@ -808,6 +1613,9 @@ app.post('/api/v1/access-requests', (req: Request, res: Response) => {
       : asset?.environment === 'UAT'
       ? 'LOW'
       : 'MEDIUM';
+
+  const { chainLabel, steps } = buildApprovalSteps(asset?.category, asset?.criticality, asset?.environment, isBreakGlass);
+  const slaMins = isBreakGlass ? 10 : 30;
 
   const record: RequestRecord = {
     id: `req-${crypto.randomUUID().slice(0, 6)}`,
@@ -819,28 +1627,27 @@ app.post('/api/v1/access-requests', (req: Request, res: Response) => {
     ticketReference,
     requestedMinutes,
     accessLevel,
-    approvalChain:
-      asset?.category === 'SWIFT'
-        ? 'SWIFT Security Officer + IS Security'
-        : isBreakGlass
-        ? 'IS Security + Head of IT Ops'
-        : 'System Owner + IS Security',
+    approvalChain: chainLabel,
+    approvalSteps: steps,
     riskLevel,
     status: 'PENDING',
     approver: null,
     comment: null,
     isBreakGlass,
-    slaRemainingMins: isBreakGlass ? 10 : 30,
+    slaRemainingMins: slaMins,
+    slaExpiresAt: nowIso(slaMins * 60_000),
     createdAt: nowIso(),
     expiresAt: null,
   };
   accessRequests.set(record.id, record);
-  appendAudit(requester, 'ACCESS_REQUESTED', 'ACCESS_REQUEST', record.id, 'NBE / INSA', `Requested ${requestedMinutes}m ${accessLevel} access to ${record.assetName} (${ticketReference}).`);
+  bumpRevision();
+  appendAudit(requester, 'ACCESS_REQUESTED', 'ACCESS_REQUEST', record.id, 'NBE / INSA', `Requested ${requestedMinutes}m ${accessLevel} access to ${record.assetName} (${ticketReference}) — ${steps.length}-stage chain.`);
   res.status(201).json(record);
 });
 
 app.post('/api/v1/access-requests/:id/decision', (req: Request, res: Response) => {
-  const existing = accessRequests.get(req.params.id);
+  expireStaleRequests();
+  const existing = accessRequests.get(req.params.id as string);
   if (!existing) {
     res.status(404).json({ error: 'Access request not found' });
     return;
@@ -852,8 +1659,9 @@ app.post('/api/v1/access-requests/:id/decision', (req: Request, res: Response) =
     return;
   }
 
-  const approver = getSubject(req, 'sara.approver');
   if (decision === 'REVOKE') {
+    const approver = requirePermission(req, res, 'jit:revoke', 'sara.approver');
+    if (!approver) return;
     if (existing.status !== 'APPROVED') {
       res.status(409).json({ error: 'Only approved grants can be revoked' });
       return;
@@ -861,10 +1669,14 @@ app.post('/api/v1/access-requests/:id/decision', (req: Request, res: Response) =
     existing.status = 'REVOKED';
     existing.expiresAt = nowIso();
     existing.comment = comment;
+    bumpRevision();
     appendAudit(approver, 'ACCESS_REVOKED', 'ACCESS_REQUEST', existing.id, 'NBE / INSA', `Revoked active grant for ${existing.requester} on ${existing.assetName}.`);
     res.json(existing);
     return;
   }
+
+  const approver = requirePermission(req, res, 'jit:approve', 'sara.approver');
+  if (!approver) return;
 
   if (existing.requester === approver) {
     res.status(403).json({ error: 'Self-approval prohibited: maker and checker must be distinct identities.' });
@@ -879,33 +1691,489 @@ app.post('/api/v1/access-requests/:id/decision', (req: Request, res: Response) =
     return;
   }
 
-  const approved = decision === 'APPROVE';
-  const updated: RequestRecord = {
-    ...existing,
-    status: approved ? 'APPROVED' : 'REJECTED',
-    approver,
-    comment,
-    slaRemainingMins: 0,
-    expiresAt: approved ? nowIso(existing.requestedMinutes * 60_000) : null,
-  };
-  accessRequests.set(existing.id, updated);
-  appendAudit(approver, approved ? 'ACCESS_APPROVED' : 'ACCESS_REJECTED', 'ACCESS_REQUEST', updated.id, 'NBE / INSA', `${approved ? 'Approved' : 'Rejected'} ${existing.requester} request for ${existing.assetName}.`);
-  res.json(updated);
+  const nextStepIdx = existing.approvalSteps.findIndex((s) => s.status === 'PENDING');
+  if (nextStepIdx === -1) {
+    res.status(409).json({ error: 'All approval stages are already resolved.' });
+    return;
+  }
+  const currentStep = existing.approvalSteps[nextStepIdx];
+
+  // Prevent same identity from approving multiple stages of a dual-custody chain
+  if (decision === 'APPROVE' && existing.approvalSteps.some((s) => s.status === 'APPROVED' && s.approver === approver)) {
+    res.status(403).json({ error: 'Dual-custody rule: a second distinct approver must sign off the next stage.' });
+    return;
+  }
+
+  // Enforce stage-specific role requirement (e.g., SWIFT Security Officer for SWIFT Stage 1)
+  const roles = getOperatorRoles(approver);
+  if (
+    decision === 'APPROVE' &&
+    currentStep.requiredRoles.length > 0 &&
+    !currentStep.requiredRoles.some((r) => roles.includes(r))
+  ) {
+    res.status(403).json({
+      error: `Stage ${currentStep.stage} (${currentStep.label}) requires one of: ${currentStep.requiredRoles.join(', ')}.`,
+    });
+    return;
+  }
+
+  if (decision === 'REJECT') {
+    currentStep.status = 'REJECTED';
+    currentStep.approver = approver;
+    currentStep.decidedAt = nowIso();
+    currentStep.comment = comment;
+    existing.status = 'REJECTED';
+    existing.approver = approver;
+    existing.comment = comment;
+    existing.slaRemainingMins = 0;
+    existing.slaExpiresAt = null;
+    bumpRevision();
+    appendAudit(approver, 'ACCESS_REJECTED', 'ACCESS_REQUEST', existing.id, 'NBE / INSA', `Rejected ${existing.requester} request for ${existing.assetName} at Stage ${currentStep.stage}.`);
+    res.json(existing);
+    return;
+  }
+
+  currentStep.status = 'APPROVED';
+  currentStep.approver = approver;
+  currentStep.decidedAt = nowIso();
+  currentStep.comment = comment;
+
+  const hasRemaining = existing.approvalSteps.some((s) => s.status === 'PENDING');
+  if (hasRemaining) {
+    existing.comment = `Stage ${currentStep.stage} approved by ${approver}. Awaiting Stage ${currentStep.stage + 1}.`;
+    bumpRevision();
+    appendAudit(approver, 'ACCESS_STAGE_APPROVED', 'ACCESS_REQUEST', existing.id, 'NBE / INSA', `Stage ${currentStep.stage} (${currentStep.label}) approved by ${approver} for ${existing.assetName}.`);
+    res.json(existing);
+    return;
+  }
+
+  existing.status = 'APPROVED';
+  existing.approver = approver;
+  existing.comment = comment;
+  existing.slaRemainingMins = 0;
+  existing.slaExpiresAt = null;
+  existing.expiresAt = nowIso(existing.requestedMinutes * 60_000);
+  bumpRevision();
+  appendAudit(approver, 'ACCESS_APPROVED', 'ACCESS_REQUEST', existing.id, 'NBE / INSA', `Final approval granted for ${existing.requester} on ${existing.assetName} (${existing.requestedMinutes}m).`);
+  res.json(existing);
 });
 
-// Sessions
+// Recurring JIT Maintenance Windows
+app.get('/api/v1/access-schedules', (_req: Request, res: Response) => {
+  res.json(Array.from(recurringSchedules.values()));
+});
+
+app.post('/api/v1/access-schedules', (req: Request, res: Response) => {
+  const requester = requirePermission(req, res, 'jit:request', 'abebe.cbs');
+  if (!requester) return;
+  if (!runtimeConfig.security.jitAccessEnabled) {
+    res.status(503).json({ error: 'JIT access scheduling is currently disabled by configuration (JIT_ACCESS_ENABLED=false).' });
+    return;
+  }
+  const body = req.body ?? {};
+  const name = typeof body.name === 'string' ? body.name.trim() : '';
+  const assetId = typeof body.assetId === 'string' ? body.assetId.trim() : '';
+  const ticketReference = typeof body.ticketReference === 'string' ? body.ticketReference.trim() : '';
+  const justification = typeof body.justification === 'string' ? body.justification.trim() : '';
+  const frequency = (['DAILY', 'WEEKLY', 'MONTHLY'].includes(body.frequency) ? body.frequency : 'WEEKLY') as ScheduleFrequency;
+  const startTimeUtc = typeof body.startTimeUtc === 'string' && /^([01]\d|2[0-3]):[0-5]\d$/.test(body.startTimeUtc.trim())
+    ? body.startTimeUtc.trim()
+    : '02:00';
+  const durationMinutes = Number(body.durationMinutes);
+  const accessLevel = (['READ_ONLY', 'STANDARD_ADMIN', 'ELEVATED_ROOT'].includes(body.accessLevel)
+    ? body.accessLevel
+    : 'STANDARD_ADMIN') as RequestRecord['accessLevel'];
+  const daysOfWeek = Array.isArray(body.daysOfWeek)
+    ? Array.from(new Set<number>(body.daysOfWeek.map(Number).filter((d: number) => Number.isInteger(d) && d >= 0 && d <= 6)))
+    : frequency === 'WEEKLY'
+    ? [6]
+    : [];
+  const dayOfMonth = Math.min(28, Math.max(1, Number.parseInt(String(body.dayOfMonth ?? 1), 10) || 1));
+  const endDate = typeof body.endDate === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(body.endDate.trim()) ? body.endDate.trim() : null;
+
+  if (!name || !assetId || !ticketReference || !justification) {
+    res.status(400).json({ error: 'name, assetId, ticketReference, and justification are required.' });
+    return;
+  }
+  if (!Number.isInteger(durationMinutes) || durationMinutes < 5 || durationMinutes > 240) {
+    res.status(400).json({ error: 'durationMinutes must be an integer between 5 and 240.' });
+    return;
+  }
+  const asset = assets.get(assetId);
+  if (!asset) {
+    res.status(404).json({ error: 'Target asset not found.' });
+    return;
+  }
+
+  const schedule: RecurringSchedule = {
+    id: `sch-${crypto.randomUUID().slice(0, 6)}`,
+    name,
+    assetId: asset.id,
+    assetName: asset.name,
+    requester,
+    department: typeof body.department === 'string' && body.department.trim() ? body.department.trim() : 'Core Banking',
+    ticketReference,
+    justification,
+    accessLevel,
+    frequency,
+    daysOfWeek,
+    dayOfMonth,
+    startTimeUtc,
+    durationMinutes,
+    endDate,
+    status: 'ACTIVE',
+    approvalStatus: 'PENDING',
+    approvedBy: null,
+    lastRunAt: null,
+    nextRunAt: computeNextRunAt(frequency, startTimeUtc, daysOfWeek, dayOfMonth, endDate),
+    runCount: 0,
+    createdAt: nowIso(),
+  };
+  recurringSchedules.set(schedule.id, schedule);
+  bumpRevision();
+  appendAudit(
+    requester,
+    'SCHEDULE_CREATED',
+    'JIT_SCHEDULE',
+    schedule.id,
+    'ISO 27001 / NBE',
+    `Scheduled ${schedule.frequency} JIT maintenance window "${schedule.name}" on ${schedule.assetName} (${schedule.startTimeUtc} UTC, ${schedule.durationMinutes}m).`,
+  );
+  res.status(201).json(schedule);
+});
+
+app.put('/api/v1/access-schedules/:id', (req: Request, res: Response) => {
+  const actor = getSubject(req, 'sara.approver');
+  if (!hasPermission(actor, 'jit:request') && !hasPermission(actor, 'jit:approve')) {
+    res.status(403).json({ error: `RBAC denied: ${actor} lacks permission to edit recurring schedules.` });
+    return;
+  }
+  const existing = recurringSchedules.get(req.params.id as string);
+  if (!existing) {
+    res.status(404).json({ error: 'Recurring schedule not found' });
+    return;
+  }
+  const body = req.body ?? {};
+  let requireReapproval = false;
+
+  if (typeof body.name === 'string' && body.name.trim()) existing.name = body.name.trim();
+  if (typeof body.ticketReference === 'string' && body.ticketReference.trim()) existing.ticketReference = body.ticketReference.trim();
+  if (typeof body.justification === 'string' && body.justification.trim()) existing.justification = body.justification.trim();
+  if (body.frequency && ['DAILY', 'WEEKLY', 'MONTHLY'].includes(body.frequency) && body.frequency !== existing.frequency) {
+    existing.frequency = body.frequency as ScheduleFrequency;
+    requireReapproval = true;
+  }
+  if (typeof body.startTimeUtc === 'string' && /^([01]\d|2[0-3]):[0-5]\d$/.test(body.startTimeUtc.trim())) {
+    if (body.startTimeUtc.trim() !== existing.startTimeUtc) {
+      existing.startTimeUtc = body.startTimeUtc.trim();
+      requireReapproval = true;
+    }
+  }
+  if (body.durationMinutes !== undefined) {
+    const dur = Number(body.durationMinutes);
+    if (!Number.isInteger(dur) || dur < 5 || dur > 240) {
+      res.status(400).json({ error: 'durationMinutes must be an integer between 5 and 240.' });
+      return;
+    }
+    if (dur !== existing.durationMinutes) {
+      existing.durationMinutes = dur;
+      requireReapproval = true;
+    }
+  }
+  if (Array.isArray(body.daysOfWeek)) {
+    existing.daysOfWeek = Array.from(new Set<number>(body.daysOfWeek.map(Number).filter((d: number) => Number.isInteger(d) && d >= 0 && d <= 6)));
+  }
+  if (body.dayOfMonth !== undefined) {
+    existing.dayOfMonth = Math.min(28, Math.max(1, Number.parseInt(String(body.dayOfMonth), 10) || 1));
+  }
+  if (body.accessLevel && ['READ_ONLY', 'STANDARD_ADMIN', 'ELEVATED_ROOT'].includes(body.accessLevel)) {
+    if (body.accessLevel !== existing.accessLevel) {
+      existing.accessLevel = body.accessLevel as RequestRecord['accessLevel'];
+      requireReapproval = true;
+    }
+  }
+  if (body.endDate === null || body.endDate === '') {
+    existing.endDate = null;
+  } else if (typeof body.endDate === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(body.endDate.trim())) {
+    existing.endDate = body.endDate.trim();
+  }
+  if (body.status === 'ACTIVE' || body.status === 'PAUSED') {
+    existing.status = body.status;
+  }
+  if (requireReapproval) {
+    existing.approvalStatus = 'PENDING';
+    existing.approvedBy = null;
+  }
+  existing.nextRunAt = computeNextRunAt(
+    existing.frequency,
+    existing.startTimeUtc,
+    existing.daysOfWeek,
+    existing.dayOfMonth,
+    existing.endDate,
+  );
+  bumpRevision();
+  appendAudit(
+    actor,
+    'SCHEDULE_UPDATED',
+    'JIT_SCHEDULE',
+    existing.id,
+    'ISO 27001 / NBE',
+    `Updated recurring JIT window "${existing.name}" (status: ${existing.status}${requireReapproval ? ', re-approval required' : ''}).`,
+  );
+  res.json(existing);
+});
+
+app.post('/api/v1/access-schedules/:id/approve', (req: Request, res: Response) => {
+  const approver = requirePermission(req, res, 'jit:approve', 'sara.approver');
+  if (!approver) return;
+  const existing = recurringSchedules.get(req.params.id as string);
+  if (!existing) {
+    res.status(404).json({ error: 'Recurring schedule not found' });
+    return;
+  }
+  if (existing.requester === approver) {
+    res.status(403).json({ error: 'Self-approval prohibited: schedule maker and checker must be distinct identities.' });
+    return;
+  }
+  const decision = typeof req.body?.decision === 'string' ? req.body.decision.trim().toUpperCase() : 'APPROVE';
+  if (decision !== 'APPROVE' && decision !== 'REJECT') {
+    res.status(400).json({ error: 'decision must be APPROVE or REJECT' });
+    return;
+  }
+  existing.approvalStatus = decision === 'APPROVE' ? 'APPROVED' : 'REJECTED';
+  existing.approvedBy = approver;
+  if (decision === 'REJECT') {
+    existing.status = 'PAUSED';
+  }
+  bumpRevision();
+  appendAudit(
+    approver,
+    decision === 'APPROVE' ? 'SCHEDULE_APPROVED' : 'SCHEDULE_REJECTED',
+    'JIT_SCHEDULE',
+    existing.id,
+    'NBE / INSA',
+    `${decision === 'APPROVE' ? 'Pre-authorized' : 'Rejected'} recurring maintenance window "${existing.name}" for ${existing.requester}.`,
+  );
+  res.json(existing);
+});
+
+app.post('/api/v1/access-schedules/:id/trigger', (req: Request, res: Response) => {
+  const actor = getSubject(req, 'sara.approver');
+  if (!hasPermission(actor, 'jit:request') && !hasPermission(actor, 'jit:approve')) {
+    res.status(403).json({ error: `RBAC denied: ${actor} lacks permission to trigger recurring schedules.` });
+    return;
+  }
+  const schedule = recurringSchedules.get(req.params.id as string);
+  if (!schedule) {
+    res.status(404).json({ error: 'Recurring schedule not found' });
+    return;
+  }
+  if (schedule.status !== 'ACTIVE') {
+    res.status(409).json({ error: 'Paused schedules cannot be triggered. Resume the window first.' });
+    return;
+  }
+  if (schedule.approvalStatus !== 'APPROVED') {
+    res.status(409).json({ error: 'Recurring window requires independent maker-checker approval before spawning active JIT grants.' });
+    return;
+  }
+
+  const asset = assets.get(schedule.assetId);
+  const { chainLabel, steps } = buildApprovalSteps(asset?.category, asset?.criticality, asset?.environment, false);
+  const signedSteps = steps.map((st) => ({
+    ...st,
+    status: 'APPROVED' as const,
+    approver: schedule.approvedBy || 'sara.approver',
+    decidedAt: nowIso(),
+    comment: `Pre-authorized via recurring maintenance schedule ${schedule.id}.`,
+  }));
+
+  const spawned: RequestRecord = {
+    id: `req-${crypto.randomUUID().slice(0, 6)}`,
+    assetId: schedule.assetId,
+    assetName: schedule.assetName,
+    requester: schedule.requester,
+    department: schedule.department,
+    justification: `[Scheduled · ${schedule.name}] ${schedule.justification}`,
+    ticketReference: `${schedule.ticketReference}-R${schedule.runCount + 1}`,
+    requestedMinutes: schedule.durationMinutes,
+    accessLevel: schedule.accessLevel,
+    approvalChain: `${chainLabel} (Pre-Approved)`,
+    approvalSteps: signedSteps,
+    riskLevel: asset?.category === 'SWIFT' ? 'CRITICAL' : asset?.criticality === 'CRITICAL' ? 'HIGH' : 'MEDIUM',
+    status: 'APPROVED',
+    approver: schedule.approvedBy,
+    comment: `Spawned from pre-authorized maintenance window "${schedule.name}".`,
+    isBreakGlass: false,
+    slaRemainingMins: 0,
+    slaExpiresAt: null,
+    createdAt: nowIso(),
+    expiresAt: nowIso(schedule.durationMinutes * 60_000),
+  };
+  accessRequests.set(spawned.id, spawned);
+  schedule.lastRunAt = nowIso();
+  schedule.runCount += 1;
+  schedule.nextRunAt = computeNextRunAt(
+    schedule.frequency,
+    schedule.startTimeUtc,
+    schedule.daysOfWeek,
+    schedule.dayOfMonth,
+    schedule.endDate,
+    new Date(Date.now() + 60_000),
+  );
+  bumpRevision();
+  appendAudit(
+    actor,
+    'SCHEDULE_TRIGGERED',
+    'JIT_SCHEDULE',
+    schedule.id,
+    'NBE / INSA',
+    `Spawned active ${spawned.requestedMinutes}m JIT grant ${spawned.id} from recurring window "${schedule.name}".`,
+  );
+  res.status(201).json({ schedule, request: spawned });
+});
+
+app.delete('/api/v1/access-schedules/:id', (req: Request, res: Response) => {
+  const actor = getSubject(req, 'sara.approver');
+  const existing = recurringSchedules.get(req.params.id as string);
+  if (!existing) {
+    res.status(404).json({ error: 'Recurring schedule not found' });
+    return;
+  }
+  const allowed =
+    hasPermission(actor, 'jit:revoke') ||
+    (hasPermission(actor, 'jit:request') && existing.requester === actor);
+  if (!allowed) {
+    res.status(403).json({ error: `RBAC denied: ${actor} lacks permission to delete this schedule.` });
+    return;
+  }
+  recurringSchedules.delete(existing.id);
+  bumpRevision();
+  appendAudit(
+    actor,
+    'SCHEDULE_DELETED',
+    'JIT_SCHEDULE',
+    existing.id,
+    'ISO 27001',
+    `Deleted recurring JIT maintenance window "${existing.name}".`,
+  );
+  res.json({ deleted: true, id: existing.id });
+});
+
+// Sessions & Interactive Simulator Launch
 app.get('/api/v1/sessions', (_req: Request, res: Response) => {
   res.json(Array.from(sessions.values()));
 });
 
-app.post('/api/v1/sessions/:id/terminate', (req: Request, res: Response) => {
-  const session = sessions.get(req.params.id);
+app.post('/api/v1/sessions/launch', (req: Request, res: Response) => {
+  expireStaleRequests();
+  const operator = requirePermission(req, res, 'session:launch', 'abebe.cbs');
+  if (!operator) return;
+  const requestId = typeof req.body?.requestId === 'string' ? req.body.requestId.trim() : '';
+  const grant = accessRequests.get(requestId);
+  if (!grant) {
+    res.status(404).json({ error: 'JIT grant not found' });
+    return;
+  }
+  if (grant.status !== 'APPROVED') {
+    res.status(409).json({ error: 'Sessions can only be launched from an active APPROVED JIT grant.' });
+    return;
+  }
+  if (grant.expiresAt && new Date(grant.expiresAt).getTime() <= Date.now()) {
+    grant.status = 'EXPIRED';
+    res.status(409).json({ error: 'This JIT grant has expired.' });
+    return;
+  }
+  const asset = assets.get(grant.assetId);
+  const protocol = asset?.protocol || 'SSH';
+  const sessionId = `ses-${Math.floor(9100 + Math.random() * 890)}`;
+  const nowTime = new Date().toTimeString().slice(0, 8);
+  const newSession: RecordedSession = {
+    id: sessionId,
+    user: operator,
+    role: getOperatorRoles(operator)[0] || 'Privileged Operator',
+    target: asset?.hostname || grant.assetName,
+    assetCategory: asset?.category || 'Infrastructure',
+    protocol,
+    sourceIp: '10.8.176.24',
+    gatewayNode: asset?.category === 'SWIFT' ? 'gw-swift-01' : protocol === 'RDP' ? 'gw-dc1-02' : 'gw-dc1-01',
+    status: 'Live',
+    riskLevel: grant.riskLevel,
+    startedAt: `${new Date().toISOString().slice(0, 10)} ${nowTime}`,
+    durationSec: 1,
+    recordingHash: sha256(`${sessionId}|${operator}|${grant.ticketReference}|${nowIso()}`),
+    recordingStore: runtimeConfig.sessionRecording.enabled
+      ? `${runtimeConfig.sessionRecording.path.replace(/\/$/, '')}/${sessionId}.cast`
+      : 'recording-disabled',
+    watermarked: true,
+    fileTransfers: 0,
+    clipboardEvents: 0,
+    ticketRef: grant.ticketReference,
+    commands: [
+      {
+        offsetSec: 1,
+        timestamp: nowTime,
+        command: `pam-broker connect --protocol ${protocol} --ticket ${grant.ticketReference}`,
+        output: `Connected via ${asset?.category === 'SWIFT' ? 'gw-swift-01' : 'gw-dc1-01'} with zero-exposure vault credential injection.\nMandatory WORM session recording active. Watermark: ${operator} / 10.8.176.24`,
+        flagged: false,
+      },
+    ],
+  };
+  sessions.set(newSession.id, newSession);
+  bumpRevision();
+  appendAudit(operator, 'SESSION_LAUNCHED', 'SESSION', newSession.id, 'ISO 27001 / NBE', `Launched brokered ${protocol} session to ${newSession.target} under grant ${grant.id} (${grant.ticketReference}).`);
+  res.status(201).json(newSession);
+});
+
+app.post('/api/v1/sessions/:id/command', (req: Request, res: Response) => {
+  const operator = getSubject(req, 'abebe.cbs');
+  const session = sessions.get(req.params.id as string);
   if (!session) {
     res.status(404).json({ error: 'Session not found' });
     return;
   }
-  session.status = 'Terminated';
-  appendAudit(getSubject(req, 'mulu.soc'), 'SESSION_TERMINATED', 'SESSION', session.id, 'ISO 27001 / NBE', `Force-terminated session ${session.id} (${session.user} -> ${session.target}) via gateway.`);
+  const command = typeof req.body?.command === 'string' ? req.body.command.trim() : '';
+  const output = typeof req.body?.output === 'string' ? req.body.output : '';
+  const flagged = Boolean(req.body?.flagged);
+  const flagReason = typeof req.body?.flagReason === 'string' ? req.body.flagReason : undefined;
+  if (!command) {
+    res.status(400).json({ error: 'command is required' });
+    return;
+  }
+  const offsetSec = Math.max(session.durationSec + 3, 2);
+  const entry: SessionCommand = {
+    offsetSec,
+    timestamp: new Date().toTimeString().slice(0, 8),
+    command,
+    output,
+    flagged,
+    flagReason,
+  };
+  session.commands.push(entry);
+  session.durationSec = offsetSec;
+  if (flagged) {
+    session.status = 'Flagged';
+    session.riskLevel = 'HIGH';
+    appendAudit(operator, 'COMMAND_FLAGGED', 'SESSION', session.id, 'PCI DSS / NBE', `Policy flagged command during ${session.id}: ${flagReason || 'Sensitive action'}.`);
+  }
+  bumpRevision();
+  res.status(201).json(session);
+});
+
+app.post('/api/v1/sessions/:id/terminate', (req: Request, res: Response) => {
+  const subject = getSubject(req, 'mulu.soc');
+  const session = sessions.get(req.params.id as string);
+  if (!session) {
+    res.status(404).json({ error: 'Session not found' });
+    return;
+  }
+  const isOwnerClose = req.body?.mode === 'disconnect' && session.user === subject;
+  if (!isOwnerClose && !hasPermission(subject, 'session:terminate')) {
+    res.status(403).json({ error: `RBAC denied: ${subject} lacks "session:terminate" permission.` });
+    return;
+  }
+  session.status = isOwnerClose ? 'Recorded' : 'Terminated';
+  bumpRevision();
+  appendAudit(subject, isOwnerClose ? 'SESSION_CLOSED' : 'SESSION_TERMINATED', 'SESSION', session.id, 'ISO 27001 / NBE', `${isOwnerClose ? 'Disconnected and sealed' : 'Force-terminated'} session ${session.id} (${session.user} -> ${session.target}) via gateway.`);
   res.json(session);
 });
 
@@ -919,7 +2187,9 @@ app.get('/api/v1/intelligence/behaviors', (_req: Request, res: Response) => {
 });
 
 app.post('/api/v1/intelligence/behaviors/:id/disposition', (req: Request, res: Response) => {
-  const record = riskBehaviors.get(req.params.id);
+  const actor = requirePermission(req, res, 'ueba:triage', 'mulu.soc');
+  if (!actor) return;
+  const record = riskBehaviors.get(req.params.id as string);
   if (!record) {
     res.status(404).json({ error: 'Anomaly record not found' });
     return;
@@ -930,7 +2200,8 @@ app.post('/api/v1/intelligence/behaviors/:id/disposition', (req: Request, res: R
     return;
   }
   record.disposition = next;
-  appendAudit(getSubject(req, 'mulu.soc'), 'ANOMALY_DISPOSITION', 'UEBA_ALERT', record.id, 'ISO 27001', `Updated anomaly ${record.id} (${record.user}) disposition to ${next}.`);
+  bumpRevision();
+  appendAudit(actor, 'ANOMALY_DISPOSITION', 'UEBA_ALERT', record.id, 'ISO 27001', `Updated anomaly ${record.id} (${record.user}) disposition to ${next}.`);
   res.json(record);
 });
 
@@ -1007,8 +2278,62 @@ app.get('/api/v1/network-changes', (_req: Request, res: Response) => {
   res.json(networkChanges);
 });
 
+app.post('/api/v1/network-changes', (req: Request, res: Response) => {
+  const actor = requirePermission(req, res, 'network:propose', 'sara.approver');
+  if (!actor) return;
+  const body = req.body ?? {};
+  const device = typeof body.device === 'string' ? body.device.trim() : '';
+  const changeSummary = typeof body.changeSummary === 'string' ? body.changeSummary.trim() : '';
+  const ticketRef = typeof body.ticketRef === 'string' ? body.ticketRef.trim() : '';
+  const diffPreview = typeof body.diffPreview === 'string' ? body.diffPreview.trim() : '';
+  const validVendors = ['FortiGate', 'FortiWeb', 'Cisco', 'IPS/IDS'];
+  const vendor = (validVendors.includes(body.vendor) ? body.vendor : 'FortiGate') as NetworkChange['vendor'];
+  if (!device || !changeSummary || !ticketRef) {
+    res.status(400).json({ error: 'device, changeSummary, and ticketRef are required' });
+    return;
+  }
+  const item: NetworkChange = {
+    id: `nc-${crypto.randomUUID().slice(0, 6)}`,
+    device,
+    vendor,
+    operator: actor,
+    changeSummary,
+    ticketRef,
+    approvalStatus: 'Pending',
+    backupHash: `${sha256(`${device}|${ticketRef}|${nowIso()}`).slice(0, 12)}...`,
+    diffPreview: diffPreview || '+ set logtraffic all',
+    timestamp: new Date().toTimeString().slice(0, 8),
+  };
+  networkChanges.unshift(item);
+  bumpRevision();
+  appendAudit(actor, 'NET_CHANGE_PROPOSED', 'NETWORK_CHANGE', item.id, 'PCI DSS / NBE', `Proposed ${item.vendor} change on ${item.device} (${item.ticketRef}).`);
+  res.status(201).json(item);
+});
+
+app.put('/api/v1/network-changes/:id', (req: Request, res: Response) => {
+  const actor = requirePermission(req, res, 'network:propose', 'sara.approver');
+  if (!actor) return;
+  const item = networkChanges.find((n) => n.id === (req.params.id as string));
+  if (!item) {
+    res.status(404).json({ error: 'Network change not found' });
+    return;
+  }
+  const body = req.body ?? {};
+  const validVendors = ['FortiGate', 'FortiWeb', 'Cisco', 'IPS/IDS'];
+  if (typeof body.device === 'string' && body.device.trim()) item.device = body.device.trim();
+  if (validVendors.includes(body.vendor)) item.vendor = body.vendor;
+  if (typeof body.changeSummary === 'string' && body.changeSummary.trim()) item.changeSummary = body.changeSummary.trim();
+  if (typeof body.ticketRef === 'string' && body.ticketRef.trim()) item.ticketRef = body.ticketRef.trim();
+  if (typeof body.diffPreview === 'string') item.diffPreview = body.diffPreview.trim();
+  bumpRevision();
+  appendAudit(actor, 'NET_CHANGE_UPDATED', 'NETWORK_CHANGE', item.id, 'PCI DSS / NBE', `Updated configuration change record on ${item.device} (${item.ticketRef}).`);
+  res.json(item);
+});
+
 app.post('/api/v1/network-changes/:id/decision', (req: Request, res: Response) => {
-  const item = networkChanges.find((n) => n.id === req.params.id);
+  const actor = requirePermission(req, res, 'network:approve', 'sara.approver');
+  if (!actor) return;
+  const item = networkChanges.find((n) => n.id === (req.params.id as string));
   if (!item) {
     res.status(404).json({ error: 'Network change not found' });
     return;
@@ -1019,7 +2344,8 @@ app.post('/api/v1/network-changes/:id/decision', (req: Request, res: Response) =
     return;
   }
   item.approvalStatus = approval;
-  appendAudit(getSubject(req, 'sara.approver'), 'NET_CHANGE_DECISION', 'NETWORK_CHANGE', item.id, 'PCI DSS / NBE', `Marked ${item.device} change (${item.ticketRef}) as ${approval}.`);
+  bumpRevision();
+  appendAudit(actor, 'NET_CHANGE_DECISION', 'NETWORK_CHANGE', item.id, 'PCI DSS / NBE', `Marked ${item.device} change (${item.ticketRef}) as ${approval}.`);
   res.json(item);
 });
 
@@ -1027,8 +2353,91 @@ app.get('/api/v1/vendors', (_req: Request, res: Response) => {
   res.json(Array.from(vendors.values()));
 });
 
+app.post('/api/v1/vendors', (req: Request, res: Response) => {
+  const actor = requirePermission(req, res, 'vendors:manage', 'sara.approver');
+  if (!actor) return;
+  const body = req.body ?? {};
+  const vendorOrg = typeof body.vendorOrg === 'string' ? body.vendorOrg.trim() : '';
+  const contactName = typeof body.contactName === 'string' ? body.contactName.trim() : '';
+  const email = typeof body.email === 'string' ? body.email.trim() : '';
+  const sponsor = typeof body.sponsor === 'string' && body.sponsor.trim() ? body.sponsor.trim() : actor;
+  const contractRef = typeof body.contractRef === 'string' ? body.contractRef.trim() : '';
+  const supportWindow = typeof body.supportWindow === 'string' && body.supportWindow.trim() ? body.supportWindow.trim() : 'Approved Window Only';
+  const expiresAt = typeof body.expiresAt === 'string' && body.expiresAt.trim() ? body.expiresAt.trim() : '2027-06-30';
+  const allowedIps = Array.isArray(body.allowedIps)
+    ? body.allowedIps.map((x: unknown) => String(x).trim()).filter(Boolean)
+    : typeof body.allowedIps === 'string'
+    ? body.allowedIps.split(',').map((x: string) => x.trim()).filter(Boolean)
+    : [];
+  const targetSystems = Array.isArray(body.targetSystems)
+    ? body.targetSystems.map((x: unknown) => String(x).trim()).filter(Boolean)
+    : typeof body.targetSystems === 'string'
+    ? body.targetSystems.split(',').map((x: string) => x.trim()).filter(Boolean)
+    : [];
+  if (!vendorOrg || !contactName || !contractRef) {
+    res.status(400).json({ error: 'vendorOrg, contactName, and contractRef are required' });
+    return;
+  }
+  const vendor: VendorAccess = {
+    id: `vnd-${crypto.randomUUID().slice(0, 6)}`,
+    vendorOrg,
+    contactName,
+    email,
+    sponsor,
+    contractRef,
+    allowedIps: allowedIps.length > 0 ? allowedIps : ['197.156.72.1'],
+    targetSystems: targetSystems.length > 0 ? targetSystems : ['mw-tom-prd-04.bank.local'],
+    supportWindow,
+    mfaEnforced: body.mfaEnforced !== undefined ? Boolean(body.mfaEnforced) : true,
+    recordingEnforced: body.recordingEnforced !== undefined ? Boolean(body.recordingEnforced) : true,
+    fileTransferBlocked: body.fileTransferBlocked !== undefined ? Boolean(body.fileTransferBlocked) : true,
+    expiresAt,
+    status: 'Pending',
+  };
+  vendors.set(vendor.id, vendor);
+  bumpRevision();
+  appendAudit(actor, 'VENDOR_REGISTERED', 'VENDOR', vendor.id, 'ISO 27001 / NBE', `Registered third-party vendor ${vendor.vendorOrg} (${vendor.contractRef}).`);
+  res.status(201).json(vendor);
+});
+
+app.put('/api/v1/vendors/:id', (req: Request, res: Response) => {
+  const actor = requirePermission(req, res, 'vendors:manage', 'sara.approver');
+  if (!actor) return;
+  const vendor = vendors.get(req.params.id as string);
+  if (!vendor) {
+    res.status(404).json({ error: 'Vendor not found' });
+    return;
+  }
+  const body = req.body ?? {};
+  if (typeof body.vendorOrg === 'string' && body.vendorOrg.trim()) vendor.vendorOrg = body.vendorOrg.trim();
+  if (typeof body.contactName === 'string' && body.contactName.trim()) vendor.contactName = body.contactName.trim();
+  if (typeof body.email === 'string') vendor.email = body.email.trim();
+  if (typeof body.sponsor === 'string' && body.sponsor.trim()) vendor.sponsor = body.sponsor.trim();
+  if (typeof body.contractRef === 'string' && body.contractRef.trim()) vendor.contractRef = body.contractRef.trim();
+  if (typeof body.supportWindow === 'string' && body.supportWindow.trim()) vendor.supportWindow = body.supportWindow.trim();
+  if (typeof body.expiresAt === 'string' && body.expiresAt.trim()) vendor.expiresAt = body.expiresAt.trim();
+  if (body.allowedIps !== undefined) {
+    vendor.allowedIps = Array.isArray(body.allowedIps)
+      ? body.allowedIps.map((x: unknown) => String(x).trim()).filter(Boolean)
+      : String(body.allowedIps).split(',').map((x) => x.trim()).filter(Boolean);
+  }
+  if (body.targetSystems !== undefined) {
+    vendor.targetSystems = Array.isArray(body.targetSystems)
+      ? body.targetSystems.map((x: unknown) => String(x).trim()).filter(Boolean)
+      : String(body.targetSystems).split(',').map((x) => x.trim()).filter(Boolean);
+  }
+  if (typeof body.mfaEnforced === 'boolean') vendor.mfaEnforced = body.mfaEnforced;
+  if (typeof body.recordingEnforced === 'boolean') vendor.recordingEnforced = body.recordingEnforced;
+  if (typeof body.fileTransferBlocked === 'boolean') vendor.fileTransferBlocked = body.fileTransferBlocked;
+  bumpRevision();
+  appendAudit(actor, 'VENDOR_UPDATED', 'VENDOR', vendor.id, 'ISO 27001 / NBE', `Updated vendor governance profile for ${vendor.vendorOrg}.`);
+  res.json(vendor);
+});
+
 app.post('/api/v1/vendors/:id/status', (req: Request, res: Response) => {
-  const vendor = vendors.get(req.params.id);
+  const actor = requirePermission(req, res, 'vendors:manage', 'sara.approver');
+  if (!actor) return;
+  const vendor = vendors.get(req.params.id as string);
   if (!vendor) {
     res.status(404).json({ error: 'Vendor not found' });
     return;
@@ -1039,7 +2448,8 @@ app.post('/api/v1/vendors/:id/status', (req: Request, res: Response) => {
     return;
   }
   vendor.status = nextStatus;
-  appendAudit(getSubject(req, 'sara.approver'), 'VENDOR_STATUS_CHANGED', 'VENDOR', vendor.id, 'ISO 27001 / NBE', `Updated vendor ${vendor.vendorOrg} status to ${nextStatus}.`);
+  bumpRevision();
+  appendAudit(actor, 'VENDOR_STATUS_CHANGED', 'VENDOR', vendor.id, 'ISO 27001 / NBE', `Updated vendor ${vendor.vendorOrg} status to ${nextStatus}.`);
   res.json(vendor);
 });
 
@@ -1076,6 +2486,8 @@ app.get('/api/v1/siem', (_req: Request, res: Response) => {
 });
 
 app.post('/api/v1/siem/contain', (req: Request, res: Response) => {
+  const actor = requirePermission(req, res, 'siem:contain', 'mulu.soc');
+  if (!actor) return;
   const action = typeof req.body?.action === 'string' ? req.body.action.trim() : '';
   const target = typeof req.body?.target === 'string' ? req.body.target.trim() : '';
   if (!action || !target) {
@@ -1086,12 +2498,13 @@ app.post('/api/v1/siem/contain', (req: Request, res: Response) => {
     id: `ca-${crypto.randomUUID().slice(0, 6)}`,
     action,
     target,
-    operator: getSubject(req, 'mulu.soc'),
+    operator: actor,
     incidentRef: `INC-2026-${Math.floor(1000 + Math.random() * 8999)}`,
     status: action.toLowerCase().includes('disable') ? 'Awaiting Approval' : 'Completed',
     timestamp: new Date().toTimeString().slice(0, 8),
   };
   containmentLog.unshift(entry);
+  bumpRevision();
   appendAudit(entry.operator, 'CONTAINMENT_EXECUTED', 'SIEM_RESPONSE', entry.incidentRef, 'NBE / INSA', `${entry.action} on ${entry.target}.`);
   res.status(201).json(entry);
 });

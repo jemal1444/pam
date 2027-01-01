@@ -79,6 +79,16 @@ export type VaultItem = {
   exposureDetected: boolean;
 };
 
+export type ApprovalStep = {
+  stage: number;
+  label: string;
+  requiredRoles: string[];
+  status: 'PENDING' | 'APPROVED' | 'REJECTED';
+  approver: string | null;
+  decidedAt: string | null;
+  comment: string | null;
+};
+
 export type RequestRecord = {
   id: string;
   assetId: string;
@@ -90,14 +100,43 @@ export type RequestRecord = {
   requestedMinutes: number;
   accessLevel: 'READ_ONLY' | 'STANDARD_ADMIN' | 'ELEVATED_ROOT' | 'BREAK_GLASS';
   approvalChain: string;
+  approvalSteps: ApprovalStep[];
   riskLevel: 'LOW' | 'MEDIUM' | 'HIGH' | 'CRITICAL';
   status: 'PENDING' | 'APPROVED' | 'REJECTED' | 'REVOKED' | 'EXPIRED';
   approver: string | null;
   comment: string | null;
   isBreakGlass: boolean;
   slaRemainingMins: number;
+  slaExpiresAt: string | null;
   createdAt: string;
   expiresAt: string | null;
+};
+
+export type ScheduleFrequency = 'DAILY' | 'WEEKLY' | 'MONTHLY';
+
+export type RecurringSchedule = {
+  id: string;
+  name: string;
+  assetId: string;
+  assetName: string;
+  requester: string;
+  department: string;
+  ticketReference: string;
+  justification: string;
+  accessLevel: RequestRecord['accessLevel'];
+  frequency: ScheduleFrequency;
+  daysOfWeek: number[];
+  dayOfMonth: number;
+  startTimeUtc: string;
+  durationMinutes: number;
+  endDate: string | null;
+  status: 'ACTIVE' | 'PAUSED';
+  approvalStatus: 'PENDING' | 'APPROVED' | 'REJECTED';
+  approvedBy: string | null;
+  lastRunAt: string | null;
+  nextRunAt: string;
+  runCount: number;
+  createdAt: string;
 };
 
 export type SessionCommand = {

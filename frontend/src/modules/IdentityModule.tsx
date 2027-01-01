@@ -2,6 +2,7 @@ import { useState } from 'react';
 import { Plus, Search, ShieldCheck, UserCheck, UserX } from 'lucide-react';
 import { KpiTile, ModalShell, Panel, PanelHeader, StatusText, TabStrip } from '../components/ui';
 import { apiFetch } from '../api';
+import { canPerform, permissionDeniedReason } from '../rbac';
 import { BANKING_ROLES } from '../types';
 import type { PamUser } from '../types';
 
@@ -9,13 +10,18 @@ type IdTab = 'users' | 'roles' | 'sso' | 'recertification';
 
 export function IdentityModule({
   users,
+  currentOperator,
+  onInspect,
   onRefresh,
   onNotify,
 }: {
   users: PamUser[];
+  currentOperator: string;
+  onInspect: (user: PamUser) => void;
   onRefresh: () => Promise<void>;
   onNotify: (msg: string, tone?: 'info' | 'success' | 'error') => void;
 }) {
+  const canManage = canPerform(currentOperator, 'users:manage');
   const [tab, setTab] = useState<IdTab>('users');
   const [search, setSearch] = useState('');
   const [statusFilter, setStatusFilter] = useState('ALL');
@@ -94,8 +100,10 @@ export function IdentityModule({
         />
         <button
           type="button"
+          disabled={!canManage}
+          title={canManage ? 'Register privileged identity' : permissionDeniedReason(currentOperator, 'users:manage')}
           onClick={() => setOpenCreate(true)}
-          className="px-3.5 py-2 text-xs font-medium bg-blue-600 hover:bg-blue-500 text-white rounded-lg inline-flex items-center gap-1.5 cursor-pointer whitespace-nowrap"
+          className="px-3.5 py-2 text-xs font-medium bg-blue-600 hover:bg-blue-500 disabled:opacity-40 disabled:cursor-not-allowed text-white rounded-lg inline-flex items-center gap-1.5 cursor-pointer whitespace-nowrap"
         >
           <Plus size={14} /> New Identity
         </button>
@@ -148,7 +156,7 @@ export function IdentityModule({
               </thead>
               <tbody className="divide-y divide-[#172338]">
                 {filtered.map((user) => (
-                  <tr key={user.id} className="hover:bg-[#131d30]">
+                  <tr key={user.id} onClick={() => onInspect(user)} className="hover:bg-[#131d30] cursor-pointer">
                     <td className="py-3 px-4">
                       <div className="font-medium text-slate-100">{user.fullName}</div>
                       <div className="text-[11px] font-mono text-slate-400">{user.username} · {user.email}</div>
@@ -170,20 +178,24 @@ export function IdentityModule({
                       {user.riskScore}
                     </td>
                     <td className="py-3 px-4"><StatusText status={user.status} /></td>
-                    <td className="py-3 px-4 text-right whitespace-nowrap">
+                    <td className="py-3 px-4 text-right whitespace-nowrap" onClick={(e) => e.stopPropagation()}>
                       {user.status === 'Active' ? (
                         <button
                           type="button"
+                          disabled={!canManage}
+                          title={canManage ? 'Disable identity' : permissionDeniedReason(currentOperator, 'users:manage')}
                           onClick={() => handleStatusChange(user, 'Disabled')}
-                          className="text-xs text-rose-400 hover:text-rose-300 inline-flex items-center gap-1 cursor-pointer"
+                          className="text-xs text-rose-400 hover:text-rose-300 disabled:opacity-35 disabled:cursor-not-allowed inline-flex items-center gap-1 cursor-pointer"
                         >
                           <UserX size={13} /> Disable
                         </button>
                       ) : (
                         <button
                           type="button"
+                          disabled={!canManage}
+                          title={canManage ? 'Activate identity' : permissionDeniedReason(currentOperator, 'users:manage')}
                           onClick={() => handleStatusChange(user, 'Active')}
-                          className="text-xs text-emerald-400 hover:text-emerald-300 inline-flex items-center gap-1 cursor-pointer"
+                          className="text-xs text-emerald-400 hover:text-emerald-300 disabled:opacity-35 disabled:cursor-not-allowed inline-flex items-center gap-1 cursor-pointer"
                         >
                           <UserCheck size={13} /> Activate
                         </button>
@@ -259,8 +271,10 @@ export function IdentityModule({
                   {!user.recertified && (
                     <button
                       type="button"
+                      disabled={!canManage}
+                      title={canManage ? 'Certify privileged identity' : permissionDeniedReason(currentOperator, 'users:manage')}
                       onClick={() => handleStatusChange(user, 'Active')}
-                      className="px-3 py-1.5 text-xs bg-emerald-600/20 hover:bg-emerald-600/30 border border-emerald-700 text-emerald-300 rounded-md inline-flex items-center gap-1 cursor-pointer"
+                      className="px-3 py-1.5 text-xs bg-emerald-600/20 hover:bg-emerald-600/30 border border-emerald-700 text-emerald-300 rounded-md inline-flex items-center gap-1 cursor-pointer disabled:opacity-35 disabled:cursor-not-allowed"
                     >
                       <ShieldCheck size={13} /> Certify Now
                     </button>

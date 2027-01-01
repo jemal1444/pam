@@ -94,7 +94,7 @@ export function StatusText({ status }: { status: string }) {
     color = 'text-emerald-400';
     Icon = CheckCircle2;
   } else if (
-    ['PENDING', 'DUE SOON', 'ATTENTION', 'MEDIUM', 'FLAGGED', 'TEMPORARY', 'FAILOVER', 'DEGRADED', 'INVESTIGATING', 'AWAITING APPROVAL', 'EOSL SOON'].includes(s)
+    ['PENDING', 'PAUSED', 'DUE SOON', 'ATTENTION', 'MEDIUM', 'FLAGGED', 'TEMPORARY', 'FAILOVER', 'DEGRADED', 'INVESTIGATING', 'AWAITING APPROVAL', 'EOSL SOON'].includes(s)
   ) {
     color = 'text-amber-400';
     Icon = AlertTriangle;
@@ -209,7 +209,7 @@ export function ToastBanner({
       : 'bg-[#152238] border-[#294066] text-slate-100';
 
   return (
-    <div className={`fixed bottom-5 right-5 z-50 border rounded-lg px-4 py-3 text-xs font-medium shadow-xl flex items-center gap-3 max-w-md ${cls}`}>
+    <div className={`fixed bottom-5 right-5 z-50 border rounded-lg px-4 py-3 text-xs font-medium shadow-xl flex items-center gap-3 max-w-md no-print ${cls}`}>
       <span>{message}</span>
       <button
         type="button"
@@ -221,3 +221,60 @@ export function ToastBanner({
     </div>
   );
 }
+
+export function DetailDrawer({
+  open,
+  title,
+  subtitle,
+  eyebrow,
+  onClose,
+  footer,
+  children,
+}: {
+  open: boolean;
+  title: string;
+  subtitle?: string;
+  eyebrow?: string;
+  onClose: () => void;
+  footer?: ReactNode;
+  children: ReactNode;
+}) {
+  if (!open) return null;
+  return (
+    <div className="fixed inset-0 z-50 flex justify-end no-print">
+      <div
+        className="fixed inset-0 bg-black/60 backdrop-blur-[1px]"
+        onClick={onClose}
+        aria-hidden="true"
+      />
+      <aside
+        role="dialog"
+        aria-modal="true"
+        aria-label={title}
+        className="drawer-enter relative w-full max-w-lg bg-[#0d1424] border-l border-[#223454] h-full flex flex-col shadow-2xl"
+      >
+        <div className="px-5 py-4 border-b border-[#1b2a44] flex items-start justify-between gap-4 shrink-0">
+          <div className="min-w-0">
+            {eyebrow && <div className="text-[11px] font-medium text-blue-400 mb-0.5">{eyebrow}</div>}
+            <h3 className="text-base font-semibold text-white truncate">{title}</h3>
+            {subtitle && <p className="text-xs font-mono text-slate-400 mt-0.5 truncate">{subtitle}</p>}
+          </div>
+          <button
+            type="button"
+            onClick={onClose}
+            className="px-2.5 py-1.5 text-xs text-slate-400 hover:text-white rounded-md hover:bg-[#19253d] shrink-0 cursor-pointer"
+          >
+            Close
+          </button>
+        </div>
+        <div className="flex-1 overflow-y-auto p-5 space-y-4 text-xs">{children}</div>
+        {footer && (
+          <div className="px-5 py-3.5 border-t border-[#1b2a44] bg-[#0a101d] flex flex-wrap items-center justify-end gap-2 shrink-0">
+            {footer}
+          </div>
+        )}
+      </aside>
+    </div>
+  );
+}
+
