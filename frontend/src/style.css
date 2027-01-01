@@ -1,2 +1,56 @@
-@import url('https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&display=swap');
-*{box-sizing:border-box}body{margin:0;background:#f4f6fa;color:#182338;font-family:Inter,Arial,sans-serif}.shell{display:flex;min-height:100vh}.sidebar{width:255px;background:#111c2e;color:#c4cede;padding:25px 16px;display:flex;flex-direction:column;flex-shrink:0}.brand{display:flex;gap:11px;align-items:center;color:white;padding:0 10px 35px}.brandicon{background:#2464c6;border-radius:10px;padding:9px;display:flex}.brand small{display:block;font-size:9px;letter-spacing:1.5px;color:#91a3bd;margin-top:4px}.navlabel,.eyebrow{font-size:10px;letter-spacing:1.5px;font-weight:700;color:#8394ad}.navlabel{padding:0 12px 12px}.nav{border:0;background:transparent;color:#aebbd0;display:flex;align-items:center;gap:12px;padding:12px;border-radius:8px;text-align:left;font:inherit;font-size:13px;margin:2px 0;cursor:pointer}.nav:hover,.nav.selected{background:#213653;color:white}.nav.selected{box-shadow:inset 3px 0 #5b9cff}.sidebottom{margin-top:auto;padding:18px 10px 5px;font-size:12px;border-top:1px solid #2a374a}.sidebottom small{display:block;color:#8191a8;margin:8px 0 0 14px}.dot{display:inline-block;width:7px;height:7px;border-radius:50%;background:#35c58a;margin-right:6px}.main{padding:27px 34px;max-width:1600px;width:100%;margin:auto}header{display:flex;align-items:center;justify-content:space-between;border-bottom:1px solid #e4e9f0;padding-bottom:20px}h1{font-size:23px;margin:6px 0 0}h2{font-size:25px;margin:9px 0}h3{font-size:15px;margin:0 0 7px}p{color:#7b8799;font-size:12px;margin:0}.header-right{display:flex;align-items:center;gap:13px}.iconbtn,.mobile{border:1px solid #e0e6ef;background:white;border-radius:9px;padding:9px;color:#607086}.avatar{background:#dce8fb;color:#2458a5;border-radius:50%;width:35px;height:35px;display:grid;place-items:center;font-size:11px;font-weight:700}.mobile{display:none}.welcome{display:flex;justify-content:space-between;align-items:center;padding:28px 0 23px}.datepill,.tag{border:1px solid #dfe6ef;border-radius:20px;padding:8px 12px;color:#617188;font-size:10px;font-weight:700;letter-spacing:.5px}.metrics{display:grid;grid-template-columns:repeat(4,1fr);gap:15px}.metric,.panel{background:white;border:1px solid #e8edf3;border-radius:12px;padding:18px;box-shadow:0 2px 8px #1a2d4607}.metric-top{display:flex;justify-content:space-between;color:#68778d;font-size:12px}.metric-icon{color:#3977cf}.metric strong{display:block;font-size:28px;margin:13px 0 6px}.metric small{font-size:10px;color:#8b97a7}.grid{display:grid;grid-template-columns:1.65fr 1fr;gap:15px;margin-top:17px}.panelhead{display:flex;justify-content:space-between;align-items:center;margin-bottom:17px}.chart{height:220px}.riskrow{display:flex;align-items:center;padding:12px 2px;border-bottom:1px solid #f0f2f5;font-size:12px;color:#647186}.riskrow b{margin-left:auto;color:#25354b}.riskdot{width:8px;height:8px;border-radius:50%;margin-right:10px}.critical{background:#d94a55}.high{background:#ef9348}.medium{background:#e7bf4c}.low{background:#3bb68b}.notice{display:flex;gap:9px;align-items:center;background:#f0f5fd;color:#456b9e;padding:11px;border-radius:8px;font-size:10px;margin-top:16px}.tablepanel{margin-top:16px;overflow:auto}table{border-collapse:collapse;width:100%;font-size:11px;text-align:left}th{color:#8793a3;font-size:9px;letter-spacing:.8px;padding:12px;border-bottom:1px solid #edf0f4}td{padding:14px 12px;border-bottom:1px solid #f0f2f5;color:#4b5a70}.status{padding:5px 8px;border-radius:20px;font-size:9px}.ok{background:#e9f8f1;color:#27845f}.warn{background:#fff5e8;color:#a66a22}.outline{background:white;border:1px solid #dce4ee;border-radius:7px;padding:8px 11px;color:#48617f;font-size:10px;cursor:pointer}footer{padding:22px 3px;color:#98a2b1;font-size:10px}@media(max-width:900px){.sidebar{width:210px}.main{padding:20px}.metrics{grid-template-columns:repeat(2,1fr)}.grid{grid-template-columns:1fr}}@media(max-width:600px){.sidebar{display:none}.main{padding:16px}.mobile{display:block}.welcome{align-items:flex-start;gap:12px;flex-direction:column}.metrics{grid-template-columns:1fr 1fr}.metric{padding:13px}.metric strong{font-size:23px}.datepill{font-size:9px}.header-right{gap:6px}.grid{display:block}.grid>.panel+ .panel{margin-top:12px}}
+@import "tailwindcss";
+
+@theme {
+  --font-sans: "Plus Jakarta Sans", system-ui, -apple-system, sans-serif;
+  --font-mono: "IBM Plex Mono", ui-monospace, SFMono-Regular, monospace;
+
+  --color-canvas: #090e1a;
+  --color-surface: #0f1625;
+  --color-panel: #141d30;
+  --color-elevated: #19243b;
+  --color-line: #1e2d48;
+  --color-line-soft: #172338;
+  --color-accent: #3b82f6;
+  --color-accent-hover: #2563eb;
+}
+
+:root {
+  color-scheme: dark;
+}
+
+body {
+  font-family: var(--font-sans);
+  background-color: var(--color-canvas);
+  color: #e2e8f0;
+  overflow-x: hidden;
+}
+
+.tabular-nums {
+  font-variant-numeric: tabular-nums;
+}
+
+/* Subtle dark scrollbars for high-density security console panes */
+::-webkit-scrollbar {
+  width: 6px;
+  height: 6px;
+}
+
+::-webkit-scrollbar-track {
+  background: transparent;
+}
+
+::-webkit-scrollbar-thumb {
+  background: #243554;
+  border-radius: 999px;
+}
+
+::-webkit-scrollbar-thumb:hover {
+  background: #334a73;
+}
+
+/* Terminal surface styling for session playback */
+.terminal-screen {
+  font-family: var(--font-mono);
+  background: #05080f;
+  color: #d8e4f5;
+}
