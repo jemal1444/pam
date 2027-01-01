@@ -1,0 +1,23 @@
+[Unit]
+Description=Bank PAM Spring Boot API
+After=network-online.target postgresql.service
+Wants=network-online.target
+
+[Service]
+Type=simple
+User=bankpam
+Group=bankpam
+WorkingDirectory=/opt/bank-pam/backend
+EnvironmentFile=/etc/bank-pam/bank-pam.env
+ExecStart=/usr/bin/java -XX:MaxRAMPercentage=70 -jar /opt/bank-pam/backend/bank-pam.jar
+Restart=on-failure
+RestartSec=5
+NoNewPrivileges=true
+PrivateTmp=true
+ProtectSystem=strict
+ProtectHome=true
+ReadWritePaths=/var/log/bank-pam
+UMask=0077
+
+[Install]
+WantedBy=multi-user.target

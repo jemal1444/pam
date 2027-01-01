@@ -1,0 +1,16 @@
+[Unit]
+Description=Bank PAM Intelligence API
+After=network-online.target
+[Service]
+User=bankpam
+Group=bankpam
+WorkingDirectory=/opt/bank-pam/intelligence
+EnvironmentFile=/etc/bank-pam/bank-pam.env
+ExecStart=/opt/bank-pam/intelligence/.venv/bin/uvicorn app.main:app --host 127.0.0.1 --port 8091
+Restart=on-failure
+NoNewPrivileges=true
+PrivateTmp=true
+ProtectSystem=strict
+ProtectHome=true
+[Install]
+WantedBy=multi-user.target
