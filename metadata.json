@@ -1,0 +1,5 @@
+{
+  "name": "Bank PAM",
+  "description": "Bank Privileged Access Management console with asset inventory, JIT access requests, and explainable risk scoring.",
+  "requestFramePermissions": []
+}
