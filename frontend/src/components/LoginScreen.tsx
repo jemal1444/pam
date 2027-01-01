@@ -68,10 +68,10 @@ export function LoginScreen({
             </div>
 
             <div className="mt-6">
-              <div className="text-[11px] font-medium text-slate-500 uppercase tracking-wider mb-2.5">
-                Select Demo Operator Role
+              <div className="text-xs font-medium text-slate-400 mb-3">
+                Select Operator Account
               </div>
-              <div className="space-y-1.5">
+              <div className="space-y-2">
                 {OPERATOR_PRESETS.map((preset) => {
                   const selected = username === preset.subject;
                   return (
@@ -82,14 +82,14 @@ export function LoginScreen({
                         setUsername(preset.subject);
                         setError(null);
                       }}
-                      className={`w-full text-left px-3 py-2.5 rounded-lg border transition-colors cursor-pointer ${
+                      className={`w-full text-left px-3.5 py-3 rounded-lg border transition-colors cursor-pointer ${
                         selected
-                          ? 'bg-[#152238] border-blue-500/70 text-white'
-                          : 'bg-[#0c1220] border-[#172338] text-slate-300 hover:border-[#253a5e]'
+                          ? 'bg-[#152238] border-blue-500/80 text-white'
+                          : 'bg-[#0c1220] border-[#1c2a44] text-slate-200 hover:border-[#2c446e]'
                       }`}
                     >
-                      <div className="text-xs font-mono font-medium">{preset.subject}</div>
-                      <div className="text-[11px] text-slate-400 mt-0.5 truncate">
+                      <div className="text-sm font-mono font-medium">{preset.subject}</div>
+                      <div className="text-xs text-slate-400 mt-0.5 truncate">
                         {getOperatorRoles(preset.subject).join(' · ')}
                       </div>
                     </button>
@@ -99,50 +99,50 @@ export function LoginScreen({
             </div>
           </div>
 
-          <div className="pt-4 border-t border-[#172338] text-[11px] text-slate-500 space-y-1">
-            <div className="flex items-center gap-1.5 text-slate-400">
-              <Lock size={12} className="text-emerald-400" />
-              Signed expiring session token · Idle auto-lock enabled
+          <div className="pt-4 border-t border-[#1c2a44] text-xs text-slate-400 space-y-1.5">
+            <div className="flex items-center gap-2 text-slate-300">
+              <Lock size={13} className="text-emerald-400 shrink-0" />
+              Signed expiring token · Idle auto-lock enabled
             </div>
-            <div>Active RBAC profile: {OPERATOR_SUMMARIES[username] ?? 'Custom operator'}</div>
+            <div>{OPERATOR_SUMMARIES[username] ?? 'Operator access'}</div>
           </div>
         </div>
 
         {/* Right SSO + MFA Form */}
-        <div className="lg:col-span-7 p-6 sm:p-8 flex flex-col justify-center">
+        <div className="lg:col-span-7 p-7 sm:p-9 flex flex-col justify-center">
           <div className="mb-6">
-            <h1 className="text-xl font-semibold text-white tracking-tight">Operator Sign In</h1>
-            <p className="text-xs text-slate-400 mt-1">
+            <h1 className="text-2xl font-bold text-white tracking-tight">Operator Sign In</h1>
+            <p className="text-sm text-slate-300 mt-1.5">
               Authenticate with your banking SSO identity and MFA factor to access the PAM console.
             </p>
           </div>
 
           {reasonMessage && (
-            <div className="mb-4 px-3.5 py-2.5 rounded-lg bg-amber-950/50 border border-amber-800/70 text-xs text-amber-200">
+            <div className="mb-4 px-4 py-3 rounded-lg bg-amber-950/60 border border-amber-700 text-sm text-amber-100">
               {reasonMessage}
             </div>
           )}
 
           {error && (
-            <div className="mb-4 px-3.5 py-2.5 rounded-lg bg-rose-950/60 border border-rose-800/80 text-xs text-rose-200">
+            <div className="mb-4 px-4 py-3 rounded-lg bg-rose-950/70 border border-rose-700 text-sm text-rose-100">
               {error}
             </div>
           )}
 
-          <form onSubmit={handleSubmit} className="space-y-4 text-xs">
+          <form onSubmit={handleSubmit} className="space-y-4 text-sm">
             <label className="block">
-              <span className="text-slate-400 block mb-1">Operator Username</span>
+              <span className="text-slate-300 block mb-1.5 font-medium">Operator Username</span>
               <input
                 required
                 autoComplete="username"
                 value={username}
                 onChange={(e) => setUsername(e.target.value)}
-                className="w-full px-3 py-2.5 bg-[#070b14] border border-[#1e2d48] rounded-lg text-slate-100 font-mono focus:outline-none focus:border-blue-500"
+                className="w-full px-3.5 py-2.5 bg-[#070b14] border border-[#22324f] rounded-lg text-white font-mono focus:outline-none focus:border-blue-500"
               />
             </label>
 
             <label className="block">
-              <span className="text-slate-400 block mb-1">SSO Passphrase</span>
+              <span className="text-slate-300 block mb-1.5 font-medium">SSO Passphrase</span>
               <input
                 required
                 type="password"
@@ -150,12 +150,12 @@ export function LoginScreen({
                 value={passphrase}
                 onChange={(e) => setPassphrase(e.target.value)}
                 placeholder="Minimum 6 characters (sandbox mode)"
-                className="w-full px-3 py-2.5 bg-[#070b14] border border-[#1e2d48] rounded-lg text-slate-100 focus:outline-none focus:border-blue-500"
+                className="w-full px-3.5 py-2.5 bg-[#070b14] border border-[#22324f] rounded-lg text-white focus:outline-none focus:border-blue-500"
               />
             </label>
 
             <div>
-              <span className="text-slate-400 block mb-1.5">Multi-Factor Verification</span>
+              <span className="text-slate-300 block mb-1.5 font-medium">Multi-Factor Verification</span>
               <div className="grid grid-cols-2 gap-2 mb-3">
                 <button
                   type="button"

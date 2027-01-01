@@ -2,34 +2,29 @@ import { useCallback, useEffect, useRef, useState } from 'react';
 import {
   Activity,
   BrainCircuit,
-  Building2,
   ClipboardCheck,
   Clock,
-  Database,
-  FileCheck2,
   Globe,
   KeyRound,
-  Landmark,
   LogOut,
   Menu,
   MonitorPlay,
-  Network,
   Play,
   Plus,
-  Radio,
   Search,
   Server,
   Shield,
-  Users,
   X,
 } from 'lucide-react';
 import type { LucideIcon } from 'lucide-react';
 import { apiFetch, setApiOperator, setApiToken } from './api';
-import { DetailDrawer, StatusText, ToastBanner } from './components/ui';
+import { DetailDrawer, StatusText, TabStrip, ToastBanner } from './components/ui';
 import { CommandPalette } from './components/CommandPalette';
 import type { PaletteEntity } from './components/CommandPalette';
 import { AlertCenter } from './components/AlertCenter';
 import { SessionSimulatorModal } from './components/SessionSimulatorModal';
+import { SessionReplayModal } from './components/SessionReplayModal';
+import { BreakGlassModal } from './components/BreakGlassModal';
 import { LoginScreen } from './components/LoginScreen';
 import type { AuthSession } from './components/LoginScreen';
 import { MfaStepUpModal } from './components/MfaStepUpModal';
@@ -50,6 +45,7 @@ import { JitModule } from './modules/JitModule';
 import { SessionRecordingModule } from './modules/SessionRecordingModule';
 import { AiIntelligenceModule } from './modules/AiIntelligenceModule';
 import { AssetsModule } from './modules/AssetsModule';
+import { BankingConnectorsModule } from './modules/BankingConnectorsModule';
 import {
   DatabaseAccessView,
   NetworkSecurityView,
@@ -68,6 +64,7 @@ import type {
   ContainmentAction,
   DatabaseActivity,
   GatewayNode,
+  InfraConnector,
   ModuleId,
   NetworkChange,
   OverviewSnapshot,
@@ -81,10 +78,9 @@ import type {
   VendorAccess,
 } from './types';
 
-type NavGroup = {
-  heading: string;
-  items: ReadonlyArray<{ id: ModuleId; label: string; icon: LucideIcon }>;
-};
+type PrimarySection = 'overview' | 'gateways' | 'vault' | 'jit' | 'sessions' | 'assets' | 'intelligence';
+type InfraSubTab = 'connectors' | 'assets' | 'identity' | 'database' | 'network' | 'swift' | 'vendors';
+type IntelSubTab = 'intelligence' | 'siem' | 'compliance' | 'operations';
 
 type DrawerEntity =
   | { kind: 'asset'; item: Asset }
@@ -98,63 +94,45 @@ type DrawerEntity =
   | { kind: 'vendor'; item: VendorAccess }
   | { kind: 'audit'; item: AuditEvent };
 
-const NAV_GROUPS: ReadonlyArray<NavGroup> = [
-  {
-    heading: 'Overview',
-    items: [{ id: 'overview', label: 'Enterprise Dashboard', icon: Activity }],
-  },
-  {
-    heading: 'Access & Identity',
-    items: [
-      { id: 'identity', label: 'Privileged Identity', icon: Users },
-      { id: 'gateways', label: 'Jump Gateways', icon: Globe },
-      { id: 'vault', label: 'Credential Vault', icon: KeyRound },
-      { id: 'jit', label: 'JIT & Approvals', icon: ClipboardCheck },
-    ],
-  },
-  {
-    heading: 'Monitoring & AI',
-    items: [
-      { id: 'sessions', label: 'Session Recording', icon: MonitorPlay },
-      { id: 'intelligence', label: 'AI Intelligence', icon: BrainCircuit },
-    ],
-  },
-  {
-    heading: 'Banking Profiles',
-    items: [
-      { id: 'assets', label: 'Banking Assets', icon: Server },
-      { id: 'database', label: 'Database Access', icon: Database },
-      { id: 'network', label: 'Network & Security', icon: Network },
-      { id: 'swift', label: 'SWIFT Protection', icon: Landmark },
-      { id: 'vendors', label: 'Vendor Access', icon: Building2 },
-    ],
-  },
-  {
-    heading: 'Governance & Ops',
-    items: [
-      { id: 'compliance', label: 'Compliance & Audit', icon: FileCheck2 },
-      { id: 'siem', label: 'SIEM & Response', icon: Radio },
-      { id: 'operations', label: 'Operations & HA', icon: Shield },
-    ],
-  },
+const PRIMARY_NAV: ReadonlyArray<{ id: PrimarySection; label: string; icon: LucideIcon }> = [
+  { id: 'overview', label: 'Dashboard', icon: Activity },
+  { id: 'gateways', label: 'Jump Server', icon: Globe },
+  { id: 'vault', label: 'Credential Vault', icon: KeyRound },
+  { id: 'jit', label: 'JIT & Approvals', icon: ClipboardCheck },
+  { id: 'sessions', label: 'Session Recording', icon: MonitorPlay },
+  { id: 'assets', label: 'Banking Infra', icon: Server },
+  { id: 'intelligence', label: 'AI Intel & Audit', icon: BrainCircuit },
 ];
 
-const MODULE_TITLES: Record<ModuleId, { title: string; subtitle: string }> = {
-  overview: { title: 'Enterprise PAM Dashboard', subtitle: 'Central visibility across executive, IS security, infrastructure, SOC, and audit perspectives.' },
-  identity: { title: 'Privileged Identity Management', subtitle: 'Directory sync, MFA enforcement, 14 banking roles, and access recertification.' },
-  gateways: { title: 'Secure Jump Server & Gateway', subtitle: 'Brokered access policies across 9 protocols, cluster health, and reference architectures.' },
-  vault: { title: 'Privileged Credential Vault', subtitle: 'Zero-exposure secret references, automated rotation, and JIT checkouts.' },
-  jit: { title: 'Just-in-Time Access & Approvals', subtitle: 'Multi-level maker-checker approval chains with live timers and session launch.' },
-  sessions: { title: 'Session Recording & Monitoring', subtitle: 'Full terminal playback, searchable command timelines, and forced termination.' },
-  intelligence: { title: 'AI Privileged Access Intelligence', subtitle: 'UEBA behavior flags, insider risk scoring, and advisory threat evaluation.' },
-  assets: { title: 'Banking Infrastructure & Assets', subtitle: 'Complete privileged asset register spanning all 12 banking categories.' },
-  database: { title: 'Privileged Database Access', subtitle: 'Oracle, MySQL, and PostgreSQL monitoring with CBS financial boundary protection.' },
-  network: { title: 'Network & Security Appliances', subtitle: 'FortiGate, FortiWeb, Cisco, and IPS configuration diffing and approval.' },
-  swift: { title: 'SWIFT Privileged Protection', subtitle: 'Dedicated isolated Alliance Access security profile and CSP compliance controls.' },
-  vendors: { title: 'Vendor & Third-Party Access', subtitle: 'Contract-bound external support access, IP allowlisting, and emergency revocation.' },
-  compliance: { title: 'Compliance, Audit & Governance', subtitle: 'Cryptographically hash-chained audit ledger with PDF/Excel/CSV compliance exports.' },
-  siem: { title: 'SIEM & Incident Response', subtitle: 'Elastic SIEM, BESPM/ITSM integrations, and human-governed containment playbooks.' },
-  operations: { title: 'Operations, HA & DR', subtitle: 'Multi-node availability, certificate lifecycle, localStorage backup, and R1–R7 mapping.' },
+const MODULE_TITLES: Record<PrimarySection, { title: string; subtitle: string }> = {
+  overview: {
+    title: 'Privileged Access Dashboard',
+    subtitle: 'Live telemetry, session activity, risk posture, and high-priority security alerts.',
+  },
+  gateways: {
+    title: 'Secure Jump Server',
+    subtitle: 'Isolated protocol brokering, gateway cluster health, and session launch controls.',
+  },
+  vault: {
+    title: 'Credential Vault',
+    subtitle: 'Zero-exposure secret references, automated rotation, and JIT credential checkouts.',
+  },
+  jit: {
+    title: 'JIT Access & Approvals',
+    subtitle: 'Maker-checker approval chains, Break-Glass overrides, and recurring maintenance windows.',
+  },
+  sessions: {
+    title: 'Session Recording',
+    subtitle: 'Recorded terminal playback, flagged command filtering, and downloadable evidence bundles.',
+  },
+  assets: {
+    title: 'Banking Infrastructure & Identities',
+    subtitle: 'Manage banking assets, privileged users, databases, network appliances, SWIFT, and vendors.',
+  },
+  intelligence: {
+    title: 'AI Security Intel & Audit',
+    subtitle: 'UEBA anomaly detection, SIEM containment playbooks, and hash-chained compliance exports.',
+  },
 };
 
 const AUTH_STORAGE_KEY = 'bank-pam-auth-v1';
@@ -175,11 +153,14 @@ export default function App() {
   const mfaVerifiedUntilRef = useRef<number>(0);
   const [mfaChallenge, setMfaChallenge] = useState<{ label: string; run: () => Promise<void> } | null>(null);
 
-  const [active, setActive] = useState<ModuleId>('overview');
+  const [section, setSection] = useState<PrimarySection>('overview');
+  const [infraTab, setInfraTab] = useState<InfraSubTab>('connectors');
+  const [intelTab, setIntelTab] = useState<IntelSubTab>('intelligence');
   const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
   const [operator, setOperator] = useState(OPERATOR_PRESETS[0].subject);
-  const [apiConnected, setApiConnected] = useState<'Checking' | 'Connected' | 'Unavailable'>('Checking');
   const [openJitModalSignal, setOpenJitModalSignal] = useState(false);
+  const [breakGlassOpen, setBreakGlassOpen] = useState(false);
+  const [replaySessionId, setReplaySessionId] = useState<string | null>(null);
   const [openPdfSignal, setOpenPdfSignal] = useState(false);
   const [paletteOpen, setPaletteOpen] = useState(false);
   const [drawerEntity, setDrawerEntity] = useState<DrawerEntity | null>(null);
@@ -204,6 +185,7 @@ export default function App() {
   const [netChanges, setNetChanges] = useState<NetworkChange[]>([]);
   const [vendors, setVendors] = useState<VendorAccess[]>([]);
   const [gateways, setGateways] = useState<GatewayNode[]>([]);
+  const [infraConnectors, setInfraConnectors] = useState<InfraConnector[]>([]);
   const [auditEvents, setAuditEvents] = useState<AuditEvent[]>([]);
   const [siemData, setSiemData] = useState<{ connectors: SiemConnector[]; containmentLog: ContainmentAction[] }>({
     connectors: [],
@@ -239,7 +221,7 @@ export default function App() {
               body: JSON.stringify(backup),
             });
             if (res.restored) {
-              notify('Restored previous workspace state from local browser backup.', 'info');
+              notify('Restored saved workspace state from local browser backup.', 'info');
             }
           } catch {
             // keep fresh server state
@@ -247,7 +229,7 @@ export default function App() {
         }
       }
 
-      const [ov, as, us, vt, rq, sc, se, bh, db, nc, vn, gw, au, sm] = await Promise.all([
+      const [ov, as, us, vt, rq, sc, se, bh, db, nc, vn, gw, cn, au, sm] = await Promise.all([
         apiFetch<OverviewSnapshot>('/api/v1/overview'),
         apiFetch<Asset[]>('/api/v1/assets'),
         apiFetch<PamUser[]>('/api/v1/users'),
@@ -260,6 +242,7 @@ export default function App() {
         apiFetch<NetworkChange[]>('/api/v1/network-changes'),
         apiFetch<VendorAccess[]>('/api/v1/vendors'),
         apiFetch<GatewayNode[]>('/api/v1/gateways'),
+        apiFetch<InfraConnector[]>('/api/v1/connectors'),
         apiFetch<AuditEvent[]>('/api/v1/audit'),
         apiFetch<{ connectors: SiemConnector[]; containmentLog: ContainmentAction[] }>('/api/v1/siem'),
       ]);
@@ -275,14 +258,14 @@ export default function App() {
       setNetChanges(nc);
       setVendors(vn);
       setGateways(gw);
+      setInfraConnectors(cn);
       setAuditEvents(au);
       setSiemData(sm);
-      setApiConnected('Connected');
       if (syncBackup) {
         void persistSnapshotToLocal();
       }
     } catch {
-      setApiConnected('Unavailable');
+      notify('Unable to reach the PAM backend API.', 'error');
     }
   }, [notify, persistSnapshotToLocal]);
 
@@ -446,9 +429,20 @@ export default function App() {
     return () => window.removeEventListener('keydown', onKeyDown);
   }, [authSession, drawerEntity, paletteOpen]);
 
+  // Route any 15-module deep link into the streamlined 7-section layout + sub-tab
   function handleNavigate(mod: ModuleId) {
-    setActive(mod);
     setMobileMenuOpen(false);
+    if (mod === 'overview' || mod === 'gateways' || mod === 'vault' || mod === 'jit' || mod === 'sessions') {
+      setSection(mod);
+      return;
+    }
+    if (mod === 'assets' || mod === 'identity' || mod === 'database' || mod === 'network' || mod === 'swift' || mod === 'vendors') {
+      setSection('assets');
+      setInfraTab(mod);
+      return;
+    }
+    setSection('intelligence');
+    setIntelTab(mod);
   }
 
   function handleAcknowledgeAlert(id: string) {
@@ -476,13 +470,13 @@ export default function App() {
         break;
       case 'action':
         if (target.action === 'new-jit') {
-          setActive('jit');
+          handleNavigate('jit');
           setOpenJitModalSignal(true);
         } else if (target.action === 'export-pdf') {
-          setActive('compliance');
+          handleNavigate('compliance');
           setOpenPdfSignal(true);
         } else if (target.action === 'verify-chain') {
-          setActive('compliance');
+          handleNavigate('compliance');
         }
         break;
       case 'asset':
@@ -541,89 +535,87 @@ export default function App() {
     }
   }
 
+  async function handleClearWorkspace() {
+    try {
+      await apiFetch('/api/v1/state/clear', { method: 'POST' });
+      await loadAll(true);
+      notify('Cleared all mock users and operational records. Workspace is now clean.', 'success');
+    } catch (err) {
+      notify(err instanceof Error ? err.message : 'Clear data denied', 'error');
+    }
+  }
+
   async function handleResetWorkspace() {
     try {
       await apiFetch('/api/v1/state/reset', { method: 'POST' });
       clearLocalBackup();
       setBackupUpdatedAt(null);
       await loadAll(false);
-      notify('Workspace reset to initial enterprise seed data.', 'success');
+      notify('Loaded starter banking sample dataset.', 'success');
     } catch (err) {
       notify(err instanceof Error ? err.message : 'Reset failed', 'error');
     }
   }
 
-  const meta = MODULE_TITLES[active];
+  const meta = MODULE_TITLES[section];
   const pendingCount = requests.filter((r) => r.status === 'PENDING').length;
   const canRequestJit = canPerform(operator, 'jit:request');
 
   const sidebarContent = (
     <div className="flex flex-col h-full">
-      <div className="px-4 h-16 border-b border-[#172338] flex items-center justify-between gap-2 shrink-0">
-        <div className="flex items-center gap-2.5 min-w-0">
-          <div className="w-8 h-8 rounded-lg bg-blue-600 flex items-center justify-center shrink-0">
-            <Shield size={17} className="text-white" />
+      <div className="px-5 h-[72px] border-b border-[#1c2a44] flex items-center justify-between gap-3 shrink-0">
+        <div className="flex items-center gap-3 min-w-0">
+          <div className="w-9 h-9 rounded-lg bg-blue-600 flex items-center justify-center shrink-0">
+            <Shield size={20} className="text-white" />
           </div>
-          <span className="font-semibold text-[15px] tracking-tight text-white whitespace-nowrap truncate">
+          <span className="font-bold text-lg tracking-tight text-white whitespace-nowrap truncate">
             Bank PAM
           </span>
         </div>
         <button
           type="button"
           onClick={() => setMobileMenuOpen(false)}
-          className="lg:hidden text-slate-400 hover:text-white p-1"
+          className="lg:hidden text-slate-400 hover:text-white p-1.5"
           aria-label="Close navigation"
         >
-          <X size={18} />
+          <X size={20} />
         </button>
       </div>
 
-      <nav className="flex-1 overflow-y-auto px-3 py-4 space-y-5">
-        {NAV_GROUPS.map((group) => (
-          <div key={group.heading}>
-            <div className="px-2.5 mb-1.5 text-[11px] font-medium text-slate-500">
-              {group.heading}
-            </div>
-            <div className="space-y-0.5">
-              {group.items.map((item) => {
-                const Icon = item.icon;
-                const isActive = active === item.id;
-                return (
-                  <button
-                    key={item.id}
-                    type="button"
-                    onClick={() => handleNavigate(item.id)}
-                    className={`w-full flex items-center justify-between gap-2.5 px-2.5 py-2 rounded-lg text-[13px] transition-colors cursor-pointer whitespace-nowrap ${
-                      isActive
-                        ? 'bg-[#1a2944] text-white font-medium'
-                        : 'text-slate-400 hover:text-slate-200 hover:bg-[#121b2e]'
-                    }`}
-                  >
-                    <span className="flex items-center gap-2.5 truncate">
-                      <Icon size={15} className={isActive ? 'text-blue-400 shrink-0' : 'text-slate-500 shrink-0'} />
-                      <span className="truncate">{item.label}</span>
-                    </span>
-                    {item.id === 'jit' && pendingCount > 0 && (
-                      <span className="font-mono text-[11px] tabular-nums text-amber-400">
-                        {pendingCount}
-                      </span>
-                    )}
-                  </button>
-                );
-              })}
-            </div>
-          </div>
-        ))}
+      <nav className="flex-1 overflow-y-auto px-3.5 py-5 space-y-1.5">
+        {PRIMARY_NAV.map((item) => {
+          const Icon = item.icon;
+          const isActive = section === item.id;
+          return (
+            <button
+              key={item.id}
+              type="button"
+              onClick={() => handleNavigate(item.id)}
+              className={`w-full flex items-center justify-between gap-3 px-3.5 py-3 rounded-lg text-[15px] transition-colors cursor-pointer whitespace-nowrap ${
+                isActive
+                  ? 'bg-[#1c2d4d] text-white font-semibold'
+                  : 'text-slate-300 hover:text-white hover:bg-[#131e33] font-medium'
+              }`}
+            >
+              <span className="flex items-center gap-3 truncate">
+                <Icon size={18} className={isActive ? 'text-cyan-400 shrink-0' : 'text-slate-400 shrink-0'} />
+                <span className="truncate">{item.label}</span>
+              </span>
+              {item.id === 'jit' && pendingCount > 0 && (
+                <span className="font-mono text-xs font-semibold tabular-nums text-amber-300">
+                  {pendingCount}
+                </span>
+              )}
+            </button>
+          );
+        })}
       </nav>
 
-      <div className="px-4 py-3.5 border-t border-[#172338] text-[11px] text-slate-400 shrink-0 space-y-1">
-        <div className="flex items-center justify-between">
-          <span>API Status</span>
-          <span className={apiConnected === 'Connected' ? 'text-emerald-400 font-medium' : 'text-amber-400 font-medium'}>
-            {apiConnected}
-          </span>
+      <div className="px-5 py-4 border-t border-[#1c2a44] shrink-0 space-y-1">
+        <div className="text-sm font-mono font-medium text-white truncate" title={operator}>
+          {operator}
         </div>
-        <div className="text-slate-500 truncate" title={OPERATOR_SUMMARIES[operator]}>
+        <div className="text-xs text-slate-400 truncate" title={OPERATOR_SUMMARIES[operator]}>
           {getOperatorRoles(operator).join(' · ')}
         </div>
       </div>
@@ -632,9 +624,9 @@ export default function App() {
 
   if (authChecking) {
     return (
-      <div className="min-h-screen bg-[#070b14] text-slate-300 flex items-center justify-center p-4">
-        <div className="flex items-center gap-3 text-xs font-mono">
-          <Shield size={18} className="text-blue-400 animate-pulse" />
+      <div className="min-h-screen bg-[#070b14] text-slate-200 flex items-center justify-center p-4">
+        <div className="flex items-center gap-3 text-sm font-mono">
+          <Shield size={20} className="text-cyan-400 animate-pulse" />
           Validating operator session...
         </div>
       </div>
@@ -657,7 +649,7 @@ export default function App() {
   return (
     <div className="min-h-screen bg-[#090e1a] text-slate-100 flex">
       {/* Desktop Sidebar */}
-      <aside className="hidden lg:block w-[252px] shrink-0 bg-[#0b111e] border-r border-[#172338] sticky top-0 h-screen no-print">
+      <aside className="hidden lg:block w-[264px] shrink-0 bg-[#0b1120] border-r border-[#1c2a44] sticky top-0 h-screen no-print">
         {sidebarContent}
       </aside>
 
@@ -665,7 +657,7 @@ export default function App() {
       {mobileMenuOpen && (
         <div className="fixed inset-0 z-50 lg:hidden flex no-print">
           <div className="fixed inset-0 bg-black/70" onClick={() => setMobileMenuOpen(false)} />
-          <aside className="relative w-[268px] max-w-[85vw] bg-[#0b111e] border-r border-[#1e2d48] h-full">
+          <aside className="relative w-[280px] max-w-[85vw] bg-[#0b1120] border-r border-[#243657] h-full">
             {sidebarContent}
           </aside>
         </div>
@@ -673,33 +665,31 @@ export default function App() {
 
       {/* Main Content Area */}
       <div className="flex-1 flex flex-col min-w-0">
-        <header className="sticky top-0 z-30 h-16 bg-[#090e1a]/95 backdrop-blur border-b border-[#172338] px-4 lg:px-7 flex items-center justify-between gap-4 no-print">
+        <header className="sticky top-0 z-30 h-[72px] bg-[#090e1a]/95 backdrop-blur border-b border-[#1c2a44] px-5 lg:px-8 flex items-center justify-between gap-4 no-print">
           <div className="flex items-center gap-3 min-w-0">
             <button
               type="button"
               onClick={() => setMobileMenuOpen(true)}
-              className="lg:hidden p-2 rounded-lg bg-[#111a2d] border border-[#1e2d48] text-slate-300"
+              className="lg:hidden p-2 rounded-lg bg-[#111a2d] border border-[#22324f] text-slate-200"
               aria-label="Open navigation"
             >
-              <Menu size={17} />
+              <Menu size={19} />
             </button>
-            <div className="text-xs text-slate-400 truncate whitespace-nowrap">
-              <span className="hidden sm:inline">Bank PAM</span>
-              <span className="hidden sm:inline mx-2 text-slate-600">/</span>
-              <span className="text-slate-100 font-semibold text-sm">{meta.title}</span>
+            <div className="text-[15px] font-semibold text-white truncate whitespace-nowrap">
+              {meta.title}
             </div>
           </div>
 
-          <div className="flex items-center gap-2 shrink-0">
+          <div className="flex items-center gap-2.5 shrink-0">
             <button
               type="button"
               onClick={() => setPaletteOpen(true)}
               title="Open global search (Cmd+K / Ctrl+K)"
-              className="px-2.5 py-1.5 text-xs bg-[#0f1625] hover:bg-[#17233b] border border-[#1e2d48] rounded-lg text-slate-300 inline-flex items-center gap-2 cursor-pointer whitespace-nowrap"
+              className="px-3 py-2 text-sm bg-[#0f1625] hover:bg-[#17233b] border border-[#22324f] rounded-lg text-slate-200 inline-flex items-center gap-2 cursor-pointer whitespace-nowrap"
             >
-              <Search size={13} className="text-slate-400" />
-              <span className="hidden xl:inline text-slate-400">Search…</span>
-              <kbd className="hidden sm:inline font-mono text-[10px] text-slate-500 border border-[#243657] rounded px-1">⌘K</kbd>
+              <Search size={15} className="text-slate-400" />
+              <span className="hidden xl:inline text-slate-300">Search</span>
+              <kbd className="hidden sm:inline font-mono text-xs text-slate-400 border border-[#2a3f63] rounded px-1.5 py-0.5">⌘K</kbd>
             </button>
 
             <AlertCenter
@@ -717,30 +707,23 @@ export default function App() {
 
             <div
               title="Remaining session idle time before auto-lock"
-              className={`hidden sm:inline-flex items-center gap-1.5 px-2.5 py-1.5 text-xs font-mono tabular-nums rounded-lg border ${
+              className={`hidden sm:inline-flex items-center gap-1.5 px-3 py-2 text-sm font-mono tabular-nums rounded-lg border ${
                 idleRemainingSec <= 60
-                  ? 'bg-amber-950/50 border-amber-700/80 text-amber-300'
-                  : 'bg-[#0f1625] border-[#1e2d48] text-slate-300'
+                  ? 'bg-amber-950/60 border-amber-700 text-amber-200'
+                  : 'bg-[#0f1625] border-[#22324f] text-slate-200'
               }`}
             >
-              <Clock size={12} className={idleRemainingSec <= 60 ? 'text-amber-400' : 'text-slate-400'} />
+              <Clock size={14} className={idleRemainingSec <= 60 ? 'text-amber-400' : 'text-slate-400'} />
               {formatTimer(idleRemainingSec)}
-            </div>
-
-            <div
-              title={`Signed in operator: ${OPERATOR_SUMMARIES[operator] ?? ''}`}
-              className="hidden md:flex items-center gap-2 px-2.5 py-1.5 text-xs bg-[#0f1625] border border-[#1e2d48] rounded-lg text-slate-200 max-w-[200px]"
-            >
-              <span className="font-mono truncate">{operator}</span>
             </div>
 
             <button
               type="button"
               onClick={() => void handleSignOut(null)}
               title="Sign out or switch operator"
-              className="px-2.5 py-1.5 text-xs font-medium bg-[#0f1625] hover:bg-[#1a2640] border border-[#1e2d48] text-slate-300 hover:text-white rounded-lg inline-flex items-center gap-1.5 cursor-pointer whitespace-nowrap"
+              className="px-3 py-2 text-sm font-medium bg-[#0f1625] hover:bg-[#1a2842] border border-[#22324f] text-slate-200 hover:text-white rounded-lg inline-flex items-center gap-2 cursor-pointer whitespace-nowrap"
             >
-              <LogOut size={13} />
+              <LogOut size={15} />
               <span className="hidden lg:inline">Sign Out</span>
             </button>
 
@@ -749,21 +732,22 @@ export default function App() {
               disabled={!canRequestJit}
               title={canRequestJit ? 'Submit a new JIT access request' : permissionDeniedReason(operator, 'jit:request')}
               onClick={() => {
-                setActive('jit');
+                handleNavigate('jit');
                 setOpenJitModalSignal(true);
               }}
-              className="px-3.5 py-1.5 text-xs font-medium bg-blue-600 hover:bg-blue-500 disabled:opacity-40 disabled:cursor-not-allowed text-white rounded-lg inline-flex items-center gap-1.5 whitespace-nowrap shrink-0 cursor-pointer"
+              className="px-4 py-2 text-sm font-semibold bg-blue-600 hover:bg-blue-500 disabled:opacity-40 disabled:cursor-not-allowed text-white rounded-lg inline-flex items-center gap-1.5 whitespace-nowrap shrink-0 cursor-pointer"
             >
-              <Plus size={14} /> New Request
+              <Plus size={16} /> New Request
             </button>
           </div>
         </header>
 
         {idleRemainingSec <= 60 && (
-          <div className="bg-amber-950/70 border-b border-amber-700/70 px-4 lg:px-7 py-2 flex flex-wrap items-center justify-between gap-2 text-xs text-amber-200 no-print">
+          <div className="bg-amber-950/75 border-b border-amber-700 px-5 lg:px-8 py-2.5 flex flex-wrap items-center justify-between gap-3 text-sm text-amber-100 no-print">
             <span className="inline-flex items-center gap-2">
-              <Clock size={14} className="text-amber-400 shrink-0" />
-              Your operator session will auto-lock in <strong className="font-mono tabular-nums">{formatTimer(idleRemainingSec)}</strong> due to inactivity.
+              <Clock size={16} className="text-amber-300 shrink-0" />
+              Your operator session will auto-lock in{' '}
+              <strong className="font-mono tabular-nums">{formatTimer(idleRemainingSec)}</strong> due to inactivity.
             </span>
             <div className="flex items-center gap-2">
               <button
@@ -773,14 +757,14 @@ export default function App() {
                   setIdleRemainingSec(Math.max(60, authSession.timeoutSeconds || 900));
                   notify('Session idle timer extended.', 'info');
                 }}
-                className="px-2.5 py-1 text-[11px] font-medium bg-amber-600 hover:bg-amber-500 text-white rounded-md cursor-pointer"
+                className="px-3 py-1.5 text-sm font-medium bg-amber-600 hover:bg-amber-500 text-white rounded-md cursor-pointer"
               >
                 Extend Session
               </button>
               <button
                 type="button"
                 onClick={() => void handleSignOut(null)}
-                className="px-2.5 py-1 text-[11px] font-medium border border-amber-600/70 text-amber-100 rounded-md cursor-pointer"
+                className="px-3 py-1.5 text-sm font-medium border border-amber-500 text-amber-100 rounded-md cursor-pointer"
               >
                 Sign Out
               </button>
@@ -789,24 +773,50 @@ export default function App() {
         )}
 
         {/* Active Module Workspace */}
-        <main className="flex-1 p-4 lg:p-7 max-w-[1600px] w-full mx-auto space-y-5">
+        <main className="flex-1 p-5 lg:p-8 max-w-[1600px] w-full mx-auto space-y-6">
           <div className="no-print">
-            <h1 className="text-xl font-semibold text-white tracking-tight">{meta.title}</h1>
-            <p className="text-xs text-slate-400 mt-1">{meta.subtitle}</p>
+            <h1 className="text-2xl lg:text-[28px] font-bold text-white tracking-tight leading-tight">
+              {meta.title}
+            </h1>
+            <p className="text-[15px] text-slate-300 mt-1.5">{meta.subtitle}</p>
           </div>
 
-          {active === 'overview' && <OverviewModule data={overview} onNavigate={handleNavigate} />}
-          {active === 'identity' && (
-            <IdentityModule
+          {section === 'overview' && (
+            <OverviewModule
+              data={overview}
               users={users}
+              vaultItems={vaultItems}
               currentOperator={operator}
-              onInspect={(item) => setDrawerEntity({ kind: 'user', item })}
+              requireMfa={requireMfa}
+              onNavigate={handleNavigate}
+              onOpenNewJit={() => {
+                handleNavigate('jit');
+                setOpenJitModalSignal(true);
+              }}
+              onOpenBreakGlass={() => setBreakGlassOpen(true)}
+              onViewLiveSession={(ses) => setReplaySessionId(ses.id)}
               onRefresh={() => loadAll(true)}
+              onNotify={notify}
+              onClearWorkspace={handleClearWorkspace}
+              onLoadSampleData={handleResetWorkspace}
+            />
+          )}
+
+          {section === 'gateways' && (
+            <GatewayModule
+              gateways={gateways}
+              assets={assets}
+              currentOperator={operator}
+              onLaunchProxySession={async (ses) => {
+                setActiveSimGrant(null);
+                setActiveSimSession(ses);
+                await loadAll(true);
+              }}
               onNotify={notify}
             />
           )}
-          {active === 'gateways' && <GatewayModule gateways={gateways} />}
-          {active === 'vault' && (
+
+          {section === 'vault' && (
             <VaultModule
               items={vaultItems}
               currentOperator={operator}
@@ -816,7 +826,8 @@ export default function App() {
               requireMfa={requireMfa}
             />
           )}
-          {active === 'jit' && (
+
+          {section === 'jit' && (
             <JitModule
               requests={requests}
               schedules={schedules}
@@ -825,92 +836,147 @@ export default function App() {
               openNewModalSignal={openJitModalSignal}
               onClearNewModalSignal={() => setOpenJitModalSignal(false)}
               onLaunchSession={handleLaunchSession}
+              onOpenBreakGlass={() => setBreakGlassOpen(true)}
               onInspect={(item) => setDrawerEntity({ kind: 'request', item })}
               onRefresh={() => loadAll(true)}
               onNotify={notify}
               requireMfa={requireMfa}
             />
           )}
-          {active === 'sessions' && (
+
+          {section === 'sessions' && (
             <SessionRecordingModule
               sessions={sessions}
               currentOperator={operator}
               focusedSessionId={focusedSessionId}
+              onOpenReplayModal={(ses) => setReplaySessionId(ses.id)}
               onRefresh={() => loadAll(true)}
               onNotify={notify}
               requireMfa={requireMfa}
             />
           )}
-          {active === 'intelligence' && (
-            <AiIntelligenceModule
-              behaviors={behaviors}
-              currentOperator={operator}
-              onRefresh={() => loadAll(true)}
-              onNotify={notify}
-            />
+
+          {section === 'assets' && (
+            <div className="space-y-5">
+              <TabStrip
+                active={infraTab}
+                onChange={setInfraTab}
+                tabs={[
+                  { id: 'connectors', label: 'Connectors', count: infraConnectors.length },
+                  { id: 'assets', label: 'Assets Register', count: assets.length },
+                  { id: 'identity', label: 'Identities', count: users.length },
+                  { id: 'database', label: 'Databases', count: dbActivities.length },
+                  { id: 'network', label: 'Network', count: netChanges.length },
+                  { id: 'swift', label: 'SWIFT' },
+                  { id: 'vendors', label: 'Vendors', count: vendors.length },
+                ]}
+              />
+              {infraTab === 'connectors' && (
+                <BankingConnectorsModule
+                  connectors={infraConnectors}
+                  onRefresh={() => loadAll(true)}
+                  onNotify={notify}
+                />
+              )}
+              {infraTab === 'assets' && (
+                <AssetsModule
+                  assets={assets}
+                  currentOperator={operator}
+                  onInspect={(item) => setDrawerEntity({ kind: 'asset', item })}
+                  onRefresh={() => loadAll(true)}
+                  onNotify={notify}
+                />
+              )}
+              {infraTab === 'identity' && (
+                <IdentityModule
+                  users={users}
+                  currentOperator={operator}
+                  onInspect={(item) => setDrawerEntity({ kind: 'user', item })}
+                  onRefresh={() => loadAll(true)}
+                  onNotify={notify}
+                />
+              )}
+              {infraTab === 'database' && (
+                <DatabaseAccessView
+                  activities={dbActivities}
+                  onInspectActivity={(item) => setDrawerEntity({ kind: 'database', item })}
+                />
+              )}
+              {infraTab === 'network' && (
+                <NetworkSecurityView
+                  changes={netChanges}
+                  currentOperator={operator}
+                  onInspectChange={(item) => setDrawerEntity({ kind: 'network', item })}
+                  onRefresh={() => loadAll(true)}
+                  onNotify={notify}
+                />
+              )}
+              {infraTab === 'swift' && <SwiftProtectionView assets={assets} requests={requests} />}
+              {infraTab === 'vendors' && (
+                <VendorAccessView
+                  vendors={vendors}
+                  currentOperator={operator}
+                  onInspectVendor={(item) => setDrawerEntity({ kind: 'vendor', item })}
+                  onRefresh={() => loadAll(true)}
+                  onNotify={notify}
+                />
+              )}
+            </div>
           )}
-          {active === 'assets' && (
-            <AssetsModule
-              assets={assets}
-              currentOperator={operator}
-              onInspect={(item) => setDrawerEntity({ kind: 'asset', item })}
-              onRefresh={() => loadAll(true)}
-              onNotify={notify}
-            />
-          )}
-          {active === 'database' && (
-            <DatabaseAccessView
-              activities={dbActivities}
-              onInspectActivity={(item) => setDrawerEntity({ kind: 'database', item })}
-            />
-          )}
-          {active === 'network' && (
-            <NetworkSecurityView
-              changes={netChanges}
-              currentOperator={operator}
-              onInspectChange={(item) => setDrawerEntity({ kind: 'network', item })}
-              onRefresh={() => loadAll(true)}
-              onNotify={notify}
-            />
-          )}
-          {active === 'swift' && <SwiftProtectionView assets={assets} requests={requests} />}
-          {active === 'vendors' && (
-            <VendorAccessView
-              vendors={vendors}
-              currentOperator={operator}
-              onInspectVendor={(item) => setDrawerEntity({ kind: 'vendor', item })}
-              onRefresh={() => loadAll(true)}
-              onNotify={notify}
-            />
-          )}
-          {active === 'compliance' && (
-            <ComplianceAuditView
-              events={auditEvents}
-              assets={assets}
-              requests={requests}
-              vaultItems={vaultItems}
-              openPdfSignal={openPdfSignal}
-              onClearPdfSignal={() => setOpenPdfSignal(false)}
-              onInspectEvent={(item) => setDrawerEntity({ kind: 'audit', item })}
-              onNotify={notify}
-            />
-          )}
-          {active === 'siem' && (
-            <SiemResponseView
-              connectors={siemData.connectors}
-              containmentLog={siemData.containmentLog}
-              currentOperator={operator}
-              onRefresh={() => loadAll(true)}
-              onNotify={notify}
-              requireMfa={requireMfa}
-            />
-          )}
-          {active === 'operations' && (
-            <OperationsHaView
-              currentOperator={operator}
-              backupUpdatedAt={backupUpdatedAt}
-              onResetWorkspace={handleResetWorkspace}
-            />
+
+          {section === 'intelligence' && (
+            <div className="space-y-5">
+              <TabStrip
+                active={intelTab}
+                onChange={setIntelTab}
+                tabs={[
+                  { id: 'intelligence', label: 'AI / UEBA', count: behaviors.length },
+                  { id: 'siem', label: 'SIEM & Response' },
+                  { id: 'compliance', label: 'Audit Ledger', count: auditEvents.length },
+                  { id: 'operations', label: 'Operations & HA' },
+                ]}
+              />
+              {intelTab === 'intelligence' && (
+                <AiIntelligenceModule
+                  behaviors={behaviors}
+                  auditEvents={auditEvents}
+                  sessions={sessions}
+                  containmentLog={siemData.containmentLog}
+                  currentOperator={operator}
+                  onRefresh={() => loadAll(true)}
+                  onNotify={notify}
+                />
+              )}
+              {intelTab === 'siem' && (
+                <SiemResponseView
+                  connectors={siemData.connectors}
+                  containmentLog={siemData.containmentLog}
+                  currentOperator={operator}
+                  onRefresh={() => loadAll(true)}
+                  onNotify={notify}
+                  requireMfa={requireMfa}
+                />
+              )}
+              {intelTab === 'compliance' && (
+                <ComplianceAuditView
+                  events={auditEvents}
+                  assets={assets}
+                  requests={requests}
+                  vaultItems={vaultItems}
+                  openPdfSignal={openPdfSignal}
+                  onClearPdfSignal={() => setOpenPdfSignal(false)}
+                  onInspectEvent={(item) => setDrawerEntity({ kind: 'audit', item })}
+                  onNotify={notify}
+                />
+              )}
+              {intelTab === 'operations' && (
+                <OperationsHaView
+                  currentOperator={operator}
+                  backupUpdatedAt={backupUpdatedAt}
+                  onResetWorkspace={handleResetWorkspace}
+                />
+              )}
+            </div>
           )}
         </main>
       </div>
@@ -962,6 +1028,27 @@ export default function App() {
         onNotify={notify}
       />
 
+      {/* Terminal Session Replay Modal (1x/2x/4x + Timestamp Bookmarks) */}
+      <SessionReplayModal
+        session={sessions.find((s) => s.id === replaySessionId) ?? null}
+        currentOperator={operator}
+        requireMfa={requireMfa}
+        onClose={() => setReplaySessionId(null)}
+        onRefresh={() => loadAll(true)}
+        onNotify={notify}
+      />
+
+      {/* Emergency Break-Glass Access Modal (Dual-Custody Code + Justification) */}
+      <BreakGlassModal
+        open={breakGlassOpen}
+        assets={assets}
+        currentOperator={operator}
+        requireMfa={requireMfa}
+        onClose={() => setBreakGlassOpen(false)}
+        onSuccess={() => loadAll(true)}
+        onNotify={notify}
+      />
+
       {/* MFA Step-Up Verification Modal */}
       <MfaStepUpModal
         open={Boolean(mfaChallenge)}
@@ -988,7 +1075,7 @@ export default function App() {
 
 function DrawerRow({ label, value, mono = false }: { label: string; value: string | number; mono?: boolean }) {
   return (
-    <div className="flex items-start justify-between gap-4 py-2 border-b border-[#172338]">
+    <div className="flex items-start justify-between gap-4 py-2.5 border-b border-[#1c2a44]">
       <span className="text-slate-400 shrink-0">{label}</span>
       <span className={`text-slate-100 text-right break-all ${mono ? 'font-mono' : ''}`}>{value}</span>
     </div>
@@ -1095,9 +1182,9 @@ function EntityDetailDrawer({
               disabled={!canLaunch}
               title={canLaunch ? 'Launch interactive brokered session' : permissionDeniedReason(currentOperator, 'session:launch')}
               onClick={() => void onLaunchSession(r)}
-              className="px-3.5 py-2 text-xs font-medium bg-blue-600 hover:bg-blue-500 disabled:opacity-40 text-white rounded-lg inline-flex items-center gap-1.5 cursor-pointer"
+              className="px-4 py-2.5 text-sm font-medium bg-blue-600 hover:bg-blue-500 disabled:opacity-40 text-white rounded-lg inline-flex items-center gap-2 cursor-pointer"
             >
-              <Play size={13} /> Launch Interactive Session
+              <Play size={15} /> Launch Interactive Session
             </button>
           ) : undefined
         }
@@ -1113,23 +1200,23 @@ function EntityDetailDrawer({
           <DrawerRow label="Approval Chain" value={r.approvalChain} />
           <DrawerRow label="Justification" value={r.justification} />
         </div>
-        <div className="pt-2 space-y-2">
-          <div className="font-semibold text-slate-200">Multi-Level Approval Stages</div>
+        <div className="pt-2 space-y-2.5">
+          <div className="font-semibold text-white">Multi-Level Approval Stages</div>
           {(r.approvalSteps ?? []).map((s) => (
-            <div key={s.stage} className="bg-[#090e1a] border border-[#1a2740] rounded-lg p-3 space-y-1">
+            <div key={s.stage} className="bg-[#090e1a] border border-[#1e2d48] rounded-lg p-3.5 space-y-1">
               <div className="flex items-center justify-between gap-2">
                 <span className="font-medium text-slate-100">Stage {s.stage}: {s.label}</span>
                 <StatusText status={s.status} />
               </div>
-              <div className="text-[11px] text-slate-400">
+              <div className="text-xs text-slate-400">
                 Required roles: {s.requiredRoles.join(', ')}
               </div>
               {s.approver && (
-                <div className="text-[11px] font-mono text-emerald-400">
+                <div className="text-xs font-mono text-emerald-400">
                   Signed by {s.approver}{s.decidedAt ? ` · ${s.decidedAt.slice(11, 19)} UTC` : ''}
                 </div>
               )}
-              {s.comment && <div className="text-[11px] text-slate-300">{s.comment}</div>}
+              {s.comment && <div className="text-xs text-slate-300">{s.comment}</div>}
             </div>
           ))}
         </div>
@@ -1150,9 +1237,9 @@ function EntityDetailDrawer({
           <button
             type="button"
             onClick={() => onOpenSessionPlayback(s.id)}
-            className="px-3.5 py-2 text-xs font-medium bg-blue-600 hover:bg-blue-500 text-white rounded-lg inline-flex items-center gap-1.5 cursor-pointer"
+            className="px-4 py-2.5 text-sm font-medium bg-blue-600 hover:bg-blue-500 text-white rounded-lg inline-flex items-center gap-2 cursor-pointer"
           >
-            <MonitorPlay size={13} /> Open Terminal Playback
+            <MonitorPlay size={15} /> Open Terminal Playback
           </button>
         }
       >
@@ -1179,7 +1266,7 @@ function EntityDetailDrawer({
       <DetailDrawer open eyebrow="AI / UEBA Anomaly" title={`${b.user} · ${b.eventName}`} subtitle={b.resource} onClose={onClose}>
         <div className="flex items-center gap-4 pb-2">
           <StatusText status={b.severity} />
-          <span className="font-mono text-sm font-semibold text-rose-400">{b.anomalyScore} / 100</span>
+          <span className="font-mono text-base font-semibold text-rose-400">{b.anomalyScore} / 100</span>
         </div>
         <div>
           <DrawerRow label="Department / Role" value={`${b.department} · ${b.role}`} />
@@ -1188,7 +1275,7 @@ function EntityDetailDrawer({
           <DrawerRow label="Disposition" value={b.disposition} />
         </div>
         <div className="space-y-1.5 pt-2">
-          <div className="font-semibold text-slate-200">Triggered Risk Factors</div>
+          <div className="font-semibold text-white">Triggered Risk Factors</div>
           <ul className="list-disc pl-5 text-slate-300 space-y-1">
             {b.reasons.map((reason) => <li key={reason}>{reason}</li>)}
           </ul>
@@ -1212,7 +1299,7 @@ function EntityDetailDrawer({
         </div>
         <div className="pt-2">
           <div className="text-slate-400 mb-1.5">SQL Snippet</div>
-          <pre className="terminal-screen p-3 rounded-lg border border-[#1a2740] whitespace-pre-wrap text-[11px]">{d.snippet}</pre>
+          <pre className="terminal-screen p-3.5 rounded-lg border border-[#1e2d48] whitespace-pre-wrap text-xs">{d.snippet}</pre>
         </div>
       </DetailDrawer>
     );
@@ -1231,7 +1318,7 @@ function EntityDetailDrawer({
         </div>
         <div className="pt-2">
           <div className="text-slate-400 mb-1.5">Configuration Diff</div>
-          <pre className="terminal-screen p-3 rounded-lg border border-[#1a2740] whitespace-pre-wrap text-[11px]">{n.diffPreview}</pre>
+          <pre className="terminal-screen p-3.5 rounded-lg border border-[#1e2d48] whitespace-pre-wrap text-xs">{n.diffPreview}</pre>
         </div>
       </DetailDrawer>
     );

@@ -62,6 +62,7 @@ export function JitModule({
   openNewModalSignal,
   onClearNewModalSignal,
   onLaunchSession,
+  onOpenBreakGlass,
   onInspect,
   onRefresh,
   onNotify,
@@ -74,6 +75,7 @@ export function JitModule({
   openNewModalSignal: boolean;
   onClearNewModalSignal: () => void;
   onLaunchSession: (req: RequestRecord) => Promise<void>;
+  onOpenBreakGlass?: () => void;
   onInspect: (req: RequestRecord) => void;
   onRefresh: () => Promise<void>;
   onNotify: (msg: string, tone?: 'info' | 'success' | 'error') => void;
@@ -120,6 +122,16 @@ export function JitModule({
     const t = window.setInterval(() => setNowMs(Date.now()), 1000);
     return () => window.clearInterval(t);
   }, []);
+
+  // Auto-revoke expired approved grants on the backend once their live countdown crosses 00:00
+  useEffect(() => {
+    const hasNewlyExpired = requests.some(
+      (r) => r.status === 'APPROVED' && r.expiresAt && new Date(r.expiresAt).getTime() <= nowMs,
+    );
+    if (hasNewlyExpired) {
+      void onRefresh();
+    }
+  }, [nowMs, requests, onRefresh]);
 
   const modalOpen = showCreate || openNewModalSignal;
   const closeModal = () => {
@@ -405,27 +417,38 @@ export function JitModule({
           </button>
         </div>
 
-        {viewMode === 'requests' ? (
-          <button
-            type="button"
-            disabled={!canRequest}
-            title={canRequest ? 'Submit new JIT request' : permissionDeniedReason(currentOperator, 'jit:request')}
-            onClick={() => setShowCreate(true)}
-            className="px-3.5 py-2 text-xs font-medium bg-blue-600 hover:bg-blue-500 disabled:opacity-40 disabled:cursor-not-allowed text-white rounded-lg inline-flex items-center gap-1.5 cursor-pointer"
-          >
-            <Plus size={14} /> New JIT Request
-          </button>
-        ) : (
-          <button
-            type="button"
-            disabled={!canRequest}
-            title={canRequest ? 'Schedule a recurring maintenance window' : permissionDeniedReason(currentOperator, 'jit:request')}
-            onClick={openNewScheduleModal}
-            className="px-3.5 py-2 text-xs font-medium bg-blue-600 hover:bg-blue-500 disabled:opacity-40 disabled:cursor-not-allowed text-white rounded-lg inline-flex items-center gap-1.5 cursor-pointer"
-          >
-            <Plus size={14} /> Schedule Window
-          </button>
-        )}
+        <div className="flex flex-wrap items-center gap-2">
+          {onOpenBreakGlass && (
+            <button
+              type="button"
+              onClick={onOpenBreakGlass}
+              className="px-3.5 py-2 text-xs font-semibold bg-rose-600 hover:bg-rose-500 text-white rounded-lg inline-flex items-center gap-1.5 cursor-pointer"
+            >
+              <ShieldAlert size={14} /> Break-Glass
+            </button>
+          )}
+          {viewMode === 'requests' ? (
+            <button
+              type="button"
+              disabled={!canRequest}
+              title={canRequest ? 'Submit new JIT request' : permissionDeniedReason(currentOperator, 'jit:request')}
+              onClick={() => setShowCreate(true)}
+              className="px-3.5 py-2 text-xs font-medium bg-blue-600 hover:bg-blue-500 disabled:opacity-40 disabled:cursor-not-allowed text-white rounded-lg inline-flex items-center gap-1.5 cursor-pointer"
+            >
+              <Plus size={14} /> New JIT Request
+            </button>
+          ) : (
+            <button
+              type="button"
+              disabled={!canRequest}
+              title={canRequest ? 'Schedule a recurring maintenance window' : permissionDeniedReason(currentOperator, 'jit:request')}
+              onClick={openNewScheduleModal}
+              className="px-3.5 py-2 text-xs font-medium bg-blue-600 hover:bg-blue-500 disabled:opacity-40 disabled:cursor-not-allowed text-white rounded-lg inline-flex items-center gap-1.5 cursor-pointer"
+            >
+              <Plus size={14} /> Schedule Window
+            </button>
+          )}
+        </div>
       </div>
 
       {viewMode === 'requests' && (

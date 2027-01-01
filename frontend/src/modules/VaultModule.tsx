@@ -1,5 +1,5 @@
 import { useMemo, useState } from 'react';
-import { FolderKey, KeyRound, Lock, Pencil, Plus, RefreshCw, Search, ShieldAlert } from 'lucide-react';
+import { FolderKey, KeyRound, Lock, Pencil, Plus, RefreshCw, Search, ShieldAlert, ShieldCheck } from 'lucide-react';
 import { ModalShell, Panel, StatusText, TabStrip } from '../components/ui';
 import { apiFetch } from '../api';
 import { canPerform, permissionDeniedReason } from '../rbac';
@@ -47,6 +47,7 @@ export function VaultModule({
   const [selectedId, setSelectedId] = useState<string>(items[0]?.id ?? '');
   const [detailTab, setDetailTab] = useState<DetailTab>('dashboard');
   const [busyId, setBusyId] = useState<string | null>(null);
+  const [verifyInfo, setVerifyInfo] = useState<{ secretRef: string; envelopeDigest: string; checkedAt: string; checkedBy: string } | null>(null);
 
   const [formOpen, setFormOpen] = useState(false);
   const [editingId, setEditingId] = useState<string | null>(null);
@@ -169,11 +170,28 @@ export function VaultModule({
       onNotify(
         item.checkedOutBy
           ? `Checked in ${item.accountName}; gateway lease revoked.`
-          : `Issued JIT gateway checkout for ${item.accountName}. Secret value remains hidden.`,
+          : `Issued exclusive JIT gateway checkout for ${item.accountName}. Secret value remains hidden.`,
         'success',
       );
     } catch (err) {
       onNotify(err instanceof Error ? err.message : 'Checkout operation failed', 'error');
+    } finally {
+      setBusyId(null);
+    }
+  }
+
+  async function handleVerifyMasked(item: VaultItem) {
+    setBusyId(item.id);
+    try {
+      const res = await apiFetch<{ secretRef: string; envelopeDigest: string; checkedAt: string; checkedBy: string }>(
+        `/api/v1/vault/${item.id}/verify-access`,
+        { method: 'POST' },
+      );
+      setVerifyInfo(res);
+      await onRefresh();
+      onNotify(`Audit-logged masked check passed for ${item.accountName} (plaintext stayed sealed).`, 'success');
+    } catch (err) {
+      onNotify(err instanceof Error ? err.message : 'Verification check failed', 'error');
     } finally {
       setBusyId(null);
     }
@@ -313,12 +331,26 @@ export function VaultModule({
                   </button>
                   <button
                     type="button"
-                    disabled={!canCheckout || busyId === activeItem.id}
-                    title={canCheckout ? 'Checkout or check in gateway lease' : permissionDeniedReason(currentOperator, 'vault:checkout')}
+                    disabled={
+                      !canCheckout ||
+                      busyId === activeItem.id ||
+                      Boolean(activeItem.checkedOutBy && activeItem.checkedOutBy !== currentOperator && !canRotate)
+                    }
+                    title={
+                      activeItem.checkedOutBy && activeItem.checkedOutBy !== currentOperator && !canRotate
+                        ? `Checkout prevented: exclusively locked by ${activeItem.checkedOutBy}`
+                        : canCheckout
+                        ? 'Checkout or check in gateway lease'
+                        : permissionDeniedReason(currentOperator, 'vault:checkout')
+                    }
                     onClick={() => handleCheckoutToggle(activeItem)}
                     className="px-3 py-1.5 text-xs font-medium bg-blue-600 hover:bg-blue-500 text-white rounded-lg cursor-pointer disabled:opacity-40 disabled:cursor-not-allowed"
                   >
-                    {activeItem.checkedOutBy ? 'Check In Lease' : 'JIT Checkout'}
+                    {activeItem.checkedOutBy
+                      ? activeItem.checkedOutBy === currentOperator || canRotate
+                        ? 'Check In Lease'
+                        : 'Locked by Other'
+                      : 'JIT Checkout'}
                   </button>
                 </div>
               </div>
@@ -372,12 +404,27 @@ export function VaultModule({
                       )}
                     </div>
 
-                    <div className="bg-[#0b111e] border border-[#172338] rounded-lg p-4 text-xs space-y-2">
-                      <div className="font-semibold text-slate-200">Stored Secret Representation</div>
-                      <div className="font-mono text-slate-400 bg-[#070b14] border border-[#172338] rounded-md px-3 py-2 flex items-center justify-between">
+                    <div className="bg-[#0b111e] border border-[#172338] rounded-lg p-4 text-xs space-y-2.5">
+                      <div className="flex flex-wrap items-center justify-between gap-2">
+                        <div className="font-semibold text-slate-200">Stored Secret Representation</div>
+                        <button
+                          type="button"
+                          disabled={busyId === activeItem.id}
+                          onClick={() => void handleVerifyMasked(activeItem)}
+                          className="px-2.5 py-1 text-[11px] font-medium bg-emerald-600/20 hover:bg-emerald-600/35 border border-emerald-700 text-emerald-300 rounded-md inline-flex items-center gap-1 cursor-pointer disabled:opacity-40"
+                        >
+                          <ShieldCheck size={12} /> Audit-Logged Check
+                        </button>
+                      </div>
+                      <div className="font-mono text-slate-400 bg-[#070b14] border border-[#172338] rounded-md px-3 py-2 flex flex-wrap items-center justify-between gap-2">
                         <span>•••••••••••••••••••••••••••••• (Sealed)</span>
                         <span className="text-emerald-400 text-[11px]">AES-256-GCM · Vault Ref Only</span>
                       </div>
+                      {verifyInfo && verifyInfo.secretRef === activeItem.secretRef && (
+                        <div className="text-[11px] font-mono text-emerald-300 bg-emerald-950/35 border border-emerald-800/60 rounded-md px-3 py-2">
+                          Integrity verified by {verifyInfo.checkedBy} · Envelope digest {verifyInfo.envelopeDigest}… · Audit event recorded
+                        </div>
+                      )}
                     </div>
                   </>
                 )}

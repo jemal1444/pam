@@ -148,6 +148,15 @@ export type SessionCommand = {
   flagReason?: string;
 };
 
+export type SessionBookmark = {
+  id: string;
+  offsetSec: number;
+  timestamp: string;
+  label: string;
+  createdBy: string;
+  createdAt: string;
+};
+
 export type RecordedSession = {
   id: string;
   user: string;
@@ -168,6 +177,22 @@ export type RecordedSession = {
   clipboardEvents: number;
   ticketRef: string;
   commands: SessionCommand[];
+  bookmarks?: SessionBookmark[];
+};
+
+export type InfraConnector = {
+  id: string;
+  name: string;
+  category: 'Identity' | 'Network & FW' | 'Core & SWIFT' | 'Servers & DB' | 'Cloud & API';
+  vendor: string;
+  protocol: string;
+  endpoint: string;
+  status: 'Connected' | 'Degraded' | 'Disconnected';
+  latencyMs: number;
+  syncedObjects: number;
+  lastSync: string;
+  lastTested: string;
+  description: string;
 };
 
 export type AuditEvent = {

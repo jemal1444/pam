@@ -1,0 +1,1412 @@
+import React, { useState, useEffect, useMemo } from 'react';
+import {
+  ShieldAlert, ShieldCheck, LayoutDashboard, Terminal, KeyRound, Clock,
+  Video, Network, BrainCircuit, Menu, X, Search, Bell, Activity, Lock,
+  Server, Database, Globe, Layers, CheckCircle2, XCircle, AlertTriangle,
+  Play, Pause, RefreshCw, Eye, Power, FileWarning, ClipboardList,
+  Cpu, Radio, ChevronRight, Shield, Fingerprint, Zap, TerminalSquare,
+  Monitor, Sliders, Filter, ArrowUpRight, AlertOctagon, Check, Copy,
+  HardDrive, Key, UserCheck, FileCode2, ExternalLink
+} from 'lucide-react';
+import {
+  ResponsiveContainer, AreaChart, Area, XAxis, YAxis, Tooltip,
+  BarChart, Bar, Cell, CartesianGrid, RadialBarChart, RadialBar, PolarAngleAxis
+} from 'recharts';
+
+// ==========================================
+// MOCK DATA - BANKING INFRASTRUCTURE & PAM
+// ==========================================
+
+const ACCESS_VOLUME_DATA = [
+  { time: '00:00', sessions: 14, anomalies: 1 },
+  { time: '02:00', sessions: 11, anomalies: 0 },
+  { time: '04:00', sessions: 9, anomalies: 0 },
+  { time: '06:00', sessions: 22, anomalies: 2 },
+  { time: '08:00', sessions: 54, anomalies: 4 },
+  { time: '10:00', sessions: 78, anomalies: 6 },
+  { time: '12:00', sessions: 65, anomalies: 3 },
+  { time: '14:00', sessions: 84, anomalies: 9 },
+  { time: '15:15', sessions: 71, anomalies: 5 },
+];
+
+const RISK_BY_TIER_DATA = [
+  { tier: 'SWIFT Zone', score: 88, fill: '#ef4444' },
+  { tier: 'CBS Core', score: 74, fill: '#f59e0b' },
+  { tier: 'Oracle DB', score: 68, fill: '#f59e0b' },
+  { tier: 'Edge FW', score: 52, fill: '#06b6d4' },
+  { tier: 'K8s Prod', score: 45, fill: '#06b6d4' },
+  { tier: 'AD / IAM', score: 38, fill: '#10b981' },
+];
+
+const INITIAL_LIVE_SESSIONS = [
+  { id: 'SES-99412', user: 'd.tesfaye (SecOps)', asset: 'FortiGate-600-DMZ', ip: '10.20.4.11', protocol: 'WEB', duration: '00:18:42', risk: 78, status: 'Recording', suspicious: 2 },
+  { id: 'SES-99415', user: 'm.bekele (DBA Lead)', asset: 'Oracle-CBS-Prod', ip: '10.10.2.50', protocol: 'DB', duration: '01:04:15', risk: 92, status: 'Escalated', suspicious: 4 },
+  { id: 'SES-99418', user: 's.alemu (NetEng)', asset: 'CS9300-Core-01', ip: '10.20.0.2', protocol: 'SSH', duration: '00:09:33', risk: 41, status: 'Recording', suspicious: 0 },
+  { id: 'SES-99421', user: 'k.girma (SWIFT Admin)', asset: 'SWIFT-GW-01', ip: '10.99.1.10', protocol: 'RDP', duration: '00:27:09', risk: 95, status: 'Dual-Control', suspicious: 1 },
+  { id: 'SES-99424', user: 'a.wolde (CloudOps)', asset: 'K8s-API-Gateway', ip: '10.30.8.14', protocol: 'K8S', duration: '00:44:51', risk: 34, status: 'Recording', suspicious: 0 },
+  { id: 'SES-99429', user: 't.hailu (SysAdmin)', asset: 'WIN-AD-DC01', ip: '10.10.1.5', protocol: 'RDP', duration: '00:12:18', risk: 58, status: 'Recording', suspicious: 1 },
+];
+
+const INITIAL_HIGH_RISK_ALERTS = [
+  { id: 'ALT-101', title: 'Suspicious DDL Attempt', detail: 'Oracle-CBS-Prod • DROP TABLE blocked by proxy', severity: 'critical', time: '2m ago' },
+  { id: 'ALT-102', title: 'Off-Hours SWIFT Access', detail: 'SWIFT-GW-01 • Dual-custody token verified', severity: 'high', time: '8m ago' },
+  { id: 'ALT-103', title: 'Unusual CLI Privilege Escalation', detail: 'FortiGate-600-DMZ • show running-config dump', severity: 'high', time: '14m ago' },
+  { id: 'ALT-104', title: 'Impossible Travel Signal', detail: 's.alemu • VPN geo-anomaly vs AD login', severity: 'medium', time: '26m ago' },
+];
+
+const JUMP_ASSETS = [
+  { id: 'AST-01', name: 'SWIFT-GW-01', ip: '10.99.1.10', type: 'Windows RDP', protocol: 'RDP', latency: '4ms', mfa: 'Hardware FIDO2', status: 'Online', zone: 'SWIFT High-Sec' },
+  { id: 'AST-02', name: 'Oracle-CBS-Prod', ip: '10.10.2.50', type: 'Database (Oracle/MySQL)', protocol: 'DB', latency: '2ms', mfa: 'Push + JIT Ticket', status: 'Online', zone: 'Core Banking' },
+  { id: 'AST-03', name: 'FortiGate-600-DMZ', ip: '10.20.4.11', type: 'Web Admin', protocol: 'WEB', latency: '3ms', mfa: 'Hardware FIDO2', status: 'Online', zone: 'Perimeter' },
+  { id: 'AST-04', name: 'FortiWeb-WAF-02', ip: '10.20.4.22', type: 'Web Admin', protocol: 'WEB', latency: '3ms', mfa: 'TOTP + Approval', status: 'Online', zone: 'Perimeter' },
+  { id: 'AST-05', name: 'CS9300-Core-01', ip: '10.20.0.2', type: 'SSH', protocol: 'SSH', latency: '1ms', mfa: 'FIDO2', status: 'Online', zone: 'Core Network' },
+  { id: 'AST-06', name: 'Linux-CBS-App04', ip: '10.10.5.104', type: 'Linux Server', protocol: 'SSH', latency: '2ms', mfa: 'Push MFA', status: 'Online', zone: 'Core Banking' },
+  { id: 'AST-07', name: 'K8s-Prod-Cluster01', ip: '10.30.8.14', type: 'Kubernetes Admin', protocol: 'K8S', latency: '6ms', mfa: 'OIDC + Hardware Key', status: 'Online', zone: 'Cloud-Native' },
+  { id: 'AST-08', name: 'WIN-EXCH-2026', ip: '10.10.1.18', type: 'Windows RDP', protocol: 'RDP', latency: '3ms', mfa: 'Push MFA', status: 'Maintenance', zone: 'Identity & Mail' },
+];
+
+const INITIAL_VAULT_ITEMS = [
+  { id: 'VLT-401', account: 'svc_cbs_oracle_rw', asset: 'Oracle-CBS-Prod', type: 'Service Account', auth: 'AES-256 Password', rotation: 'Every 24h', lastRotated: '2027-01-01 06:00', status: 'Compliant', checkoutPrevented: true, injection: 'Auto-Inject' },
+  { id: 'VLT-402', account: 'root', asset: 'Linux-CBS-App04', type: 'SSH Private Key', auth: 'Ed25519 Key (4096)', rotation: 'Every 7d', lastRotated: '2026-12-28 14:20', status: 'Compliant', checkoutPrevented: true, injection: 'Proxy Only' },
+  { id: 'VLT-403', account: 'swift_ops_admin', asset: 'SWIFT-GW-01', type: 'Domain Privileged', auth: 'Dual-Split Secret', rotation: 'After Session', lastRotated: '2027-01-01 14:48', status: 'Compliant', checkoutPrevented: true, injection: 'Ephemeral' },
+  { id: 'VLT-404', account: 'admin_fw_dmz', asset: 'FortiGate-600-DMZ', type: 'Network Appliance', auth: 'AES-256 Password', rotation: 'Every 12h', lastRotated: '2026-12-31 18:00', status: 'Due Soon', checkoutPrevented: true, injection: 'Auto-Inject' },
+  { id: 'VLT-405', account: 'cisco_net_enable', asset: 'CS9300-Core-01', type: 'Network Enable', auth: 'Encrypted Secret', rotation: 'Every 24h', lastRotated: '2027-01-01 09:10', status: 'Compliant', checkoutPrevented: true, injection: 'Proxy Only' },
+  { id: 'VLT-406', account: 'k8s-cluster-admin', asset: 'K8s-Prod-Cluster01', type: 'API Token / Cert', auth: 'X.509 mTLS Cert', rotation: 'Every 4h', lastRotated: '2027-01-01 13:00', status: 'Compliant', checkoutPrevented: true, injection: 'JIT Token' },
+];
+
+const INITIAL_JIT_REQUESTS = [
+  { id: 'JIT-8821', requester: 'm.bekele', role: 'Lead DBA', target: 'Oracle-CBS-Prod', ticket: 'CHG-2027-4091', duration: '02:00:00', remainingSec: 4120, reason: 'Emergency index rebuild on ledger_tx table', maker: 'm.bekele', checker: 'Pending', status: 'Pending' },
+  { id: 'JIT-8822', requester: 'k.girma', role: 'SWIFT Ops', target: 'SWIFT-GW-01', ticket: 'INC-9921', duration: '00:45:00', remainingSec: 1620, reason: 'MT103 queue reconciliation post-maintenance', maker: 'k.girma', checker: 'e.tadesse (CISO)', status: 'Active' },
+  { id: 'JIT-8823', requester: 'd.tesfaye', role: 'SecOps Eng', target: 'FortiGate-600-DMZ', ticket: 'CHG-2027-4104', duration: '01:00:00', remainingSec: 3600, reason: 'Apply Geo-IP block rule for DDoS mitigation', maker: 'd.tesfaye', checker: 'Pending', status: 'Pending' },
+  { id: 'JIT-8824', requester: 'a.wolde', role: 'CloudOps', target: 'K8s-Prod-Cluster01', ticket: 'CHG-2027-4088', duration: '01:30:00', remainingSec: 0, reason: 'Rotate ingress TLS secrets on API Gateway', maker: 'a.wolde', checker: 's.kassahun', status: 'Revoked' },
+];
+
+const SESSION_RECORDINGS = [
+  {
+    id: 'REC-7012', session: 'SES-99415', user: 'm.bekele', asset: 'Oracle-CBS-Prod', protocol: 'DB / SSH',
+    date: '2027-01-01 14:11', duration: '01:04:15', size: '18.4 MB', risk: 92, suspiciousCount: 4,
+    commands: [
+      { t: '00:02:14', cmd: 'sqlplus svc_cbs_oracle_rw@CBS_PROD', flag: 'normal' },
+      { t: '00:11:45', cmd: 'SELECT count(*) FROM core_ledger WHERE status=\'PENDING\';', flag: 'normal' },
+      { t: '00:24:09', cmd: 'cat /etc/shadow', flag: 'critical', note: 'Unauthorized credential file read attempt blocked' },
+      { t: '00:39:18', cmd: 'DROP TABLE audit_tx_archive;', flag: 'critical', note: 'Destructive DDL intercepted by PAM SQL Firewall' },
+      { t: '00:51:02', cmd: 'rm -rf /tmp/export_dump/*', flag: 'high', note: 'Recursive delete pattern detected' },
+    ],
+    fileTransfers: [
+      { time: '00:19:40', dir: 'SFTP OUT', file: 'ledger_sample_2027.csv', size: '4.2 MB', status: 'Blocked' },
+      { time: '00:44:12', dir: 'SCP IN', file: 'patch_idx_09.sql', size: '128 KB', status: 'Allowed' },
+    ],
+    clipboardEvents: [
+      { time: '00:22:01', action: 'Copy Attempt (142 chars)', status: 'Masked & Logged' },
+    ]
+  },
+  {
+    id: 'REC-7011', session: 'SES-99412', user: 'd.tesfaye', asset: 'FortiGate-600-DMZ', protocol: 'WEB / SSH',
+    date: '2027-01-01 14:56', duration: '00:18:42', size: '9.1 MB', risk: 78, suspiciousCount: 2,
+    commands: [
+      { t: '00:01:05', cmd: 'config system global', flag: 'normal' },
+      { t: '00:06:33', cmd: 'show running-config', flag: 'high', note: 'Full firewall configuration export flagged' },
+      { t: '00:12:48', cmd: 'execute ping 10.20.4.1', flag: 'normal' },
+    ],
+    fileTransfers: [
+      { time: '00:07:02', dir: 'HTTPS DL', file: 'fg600_backup.conf', size: '1.1 MB', status: 'Quarantined' },
+    ],
+    clipboardEvents: [
+      { time: '00:06:40', action: 'Clipboard Paste Disabled', status: 'Policy Enforced' },
+    ]
+  },
+  {
+    id: 'REC-7010', session: 'SES-99421', user: 'k.girma', asset: 'SWIFT-GW-01', protocol: 'RDP',
+    date: '2027-01-01 14:48', duration: '00:27:09', size: '42.6 MB', risk: 95, suspiciousCount: 1,
+    commands: [
+      { t: '00:04:12', cmd: 'saa_admin.exe --verify-queue MT103', flag: 'normal' },
+      { t: '00:15:30', cmd: 'powershell.exe -EncodedCommand ZQBjAGgAbwA...', flag: 'critical', note: 'Obfuscated PowerShell flagged by AI UEBA' },
+    ],
+    fileTransfers: [],
+    clipboardEvents: [
+      { time: '00:16:00', action: 'RDP Drive Redirection Blocked', status: 'Policy Enforced' },
+    ]
+  },
+];
+
+const INITIAL_INTEGRATIONS = [
+  { id: 'INT-01', name: 'Active Directory (AD-DC01)', category: 'Identity', status: 'Healthy', latency: '2ms', accounts: 148, lastSync: 'Just now', zone: 'Internal Core' },
+  { id: 'INT-02', name: 'Exchange Server 2026', category: 'Identity', status: 'Healthy', latency: '4ms', accounts: 24, lastSync: '1m ago', zone: 'Identity & Mail' },
+  { id: 'INT-03', name: 'FortiGate 600F Firewalls', category: 'Network & Security', status: 'Healthy', latency: '3ms', accounts: 32, lastSync: '2m ago', zone: 'Perimeter DMZ' },
+  { id: 'INT-04', name: 'FortiWeb WAF Cluster', category: 'Network & Security', status: 'Healthy', latency: '3ms', accounts: 18, lastSync: '1m ago', zone: 'Perimeter DMZ' },
+  { id: 'INT-05', name: 'Cisco CS9300 Core Switches', category: 'Network & Security', status: 'Warning', latency: '14ms', accounts: 44, lastSync: '9m ago', zone: 'Core Network' },
+  { id: 'INT-06', name: 'Linux & Windows Servers', category: 'Servers & DB', status: 'Healthy', latency: '2ms', accounts: 312, lastSync: '30s ago', zone: 'Data Center' },
+  { id: 'INT-07', name: 'Oracle & MySQL Databases', category: 'Servers & DB', status: 'Healthy', latency: '3ms', accounts: 67, lastSync: '1m ago', zone: 'Core Banking' },
+  { id: 'INT-08', name: 'CBS Application Servers', category: 'Core Banking & Payments', status: 'Healthy', latency: '2ms', accounts: 53, lastSync: '45s ago', zone: 'Core Banking' },
+  { id: 'INT-09', name: 'SWIFT Infrastructure (SAA/SAG)', category: 'Core Banking & Payments', status: 'Healthy', latency: '5ms', accounts: 12, lastSync: 'Just now', zone: 'SWIFT High-Sec', highSec: true },
+  { id: 'INT-10', name: 'Kubernetes & API Gateways', category: 'Cloud-Native', status: 'Healthy', latency: '6ms', accounts: 89, lastSync: '2m ago', zone: 'Cloud-Native' },
+];
+
+const BESPM_INCIDENTS = [
+  { id: 'BESPM-2027-904', title: 'High-Risk SQL DDL & /etc/shadow Probe', user: 'm.bekele', asset: 'Oracle-CBS-Prod', severity: 'Critical', status: 'Open - Auto-Escalated', time: '2m ago' },
+  { id: 'BESPM-2027-901', title: 'Encoded PowerShell on SWIFT Gateway', user: 'k.girma', asset: 'SWIFT-GW-01', severity: 'Critical', status: 'Investigating', time: '11m ago' },
+  { id: 'BESPM-2027-898', title: 'Firewall Config Export Detected', user: 'd.tesfaye', asset: 'FortiGate-600-DMZ', severity: 'High', status: 'Containment Applied', time: '24m ago' },
+];
+
+const ELASTIC_SIEM_LOGS = [
+  { ts: '2027-01-01T15:15:42Z', level: 'CRITICAL', event: 'pam.command.blocked', user: 'm.bekele', src: '10.10.2.50', rule: 'SQL_DROP_TABLE_PROD', score: 92 },
+  { ts: '2027-01-01T15:14:19Z', level: 'HIGH', event: 'pam.ueba.anomaly', user: 'k.girma', src: '10.99.1.10', rule: 'SWIFT_OBFUSCATED_PS', score: 95 },
+  { ts: '2027-01-01T15:12:04Z', level: 'WARN', event: 'pam.dlp.file_blocked', user: 'd.tesfaye', src: '10.20.4.11', rule: 'FW_CONFIG_EXFIL', score: 78 },
+  { ts: '2027-01-01T15:09:51Z', level: 'INFO', event: 'pam.vault.rotated', user: 'system_rotator', src: '10.10.0.10', rule: 'AUTO_ROTATE_24H', score: 10 },
+];
+
+// Utility helper for formatting seconds as HH:MM:SS
+const formatCountdown = (sec) => {
+  if (sec <= 0) return '00:00:00';
+  const h = String(Math.floor(sec / 3600)).padStart(2, '0');
+  const m = String(Math.floor((sec % 3600) / 60)).padStart(2, '0');
+  const s = String(sec % 60).padStart(2, '0');
+  return `${h}:${m}:${s}`;
+};
+
+// Risk badge component
+const RiskBadge = ({ score }) => {
+  if (score >= 85) {
+    return (
+      <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-xs font-mono font-semibold bg-rose-500/15 text-rose-400 border border-rose-500/30">
+        <span className="w-1.5 h-1.5 rounded-full bg-rose-500 animate-pulse" />
+        {score} CRIT
+      </span>
+    );
+  }
+  if (score >= 60) {
+    return (
+      <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-xs font-mono font-semibold bg-amber-500/15 text-amber-400 border border-amber-500/30">
+        {score} HIGH
+      </span>
+    );
+  }
+  if (score >= 40) {
+    return (
+      <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-xs font-mono font-semibold bg-cyan-500/15 text-cyan-400 border border-cyan-500/30">
+        {score} MED
+      </span>
+    );
+  }
+  return (
+    <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-xs font-mono font-semibold bg-emerald-500/15 text-emerald-400 border border-emerald-500/30">
+      {score} LOW
+    </span>
+  );
+};
+
+// ==========================================
+// MAIN APPLICATION COMPONENT
+// ==========================================
+export default function App() {
+  const [activeTab, setActiveTab] = useState('dashboard');
+  const [sidebarOpen, setSidebarOpen] = useState(true);
+  const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
+  const [globalSearch, setGlobalSearch] = useState('');
+  const [showNotifications, setShowNotifications] = useState(false);
+  const [toast, setToast] = useState(null);
+
+  // Stateful interactive data
+  const [liveSessions, setLiveSessions] = useState(INITIAL_LIVE_SESSIONS);
+  const [vaultItems, setVaultItems] = useState(INITIAL_VAULT_ITEMS);
+  const [jitRequests, setJitRequests] = useState(INITIAL_JIT_REQUESTS);
+  const [integrations, setIntegrations] = useState(INITIAL_INTEGRATIONS);
+  const [jumpFilter, setJumpFilter] = useState('ALL');
+  const [integrationFilter, setIntegrationFilter] = useState('ALL');
+  const [siemFilter, setSiemFilter] = useState('ALL');
+
+  // Modals state
+  const [jumpModalAsset, setJumpModalAsset] = useState(null);
+  const [selectedRecording, setSelectedRecording] = useState(SESSION_RECORDINGS[0]);
+  const [isPlaying, setIsPlaying] = useState(false);
+  const [playbackProgress, setPlaybackProgress] = useState(32);
+  const [showBreakGlassModal, setShowBreakGlassModal] = useState(false);
+  const [breakGlassForm, setBreakGlassForm] = useState({ target: 'SWIFT-GW-01', code: '', reason: '' });
+  const [terminateModalSession, setTerminateModalSession] = useState(null);
+  const [terminateReason, setTerminateReason] = useState('');
+  const [revealedIds, setRevealedIds] = useState({});
+
+  // Toast helper
+  const showToast = (message, type = 'info') => {
+    setToast({ message, type });
+    setTimeout(() => setToast(null), 3600);
+  };
+
+  // Live countdown timer for JIT Active sessions
+  useEffect(() => {
+    const interval = setInterval(() => {
+      setJitRequests((prev) =>
+        prev.map((req) =>
+          req.status === 'Active' && req.remainingSec > 0
+            ? { ...req, remainingSec: req.remainingSec - 1 }
+            : req.status === 'Active' && req.remainingSec === 0
+              ? { ...req, status: 'Revoked' }
+              : req
+        )
+      );
+    }, 1000);
+    return () => clearInterval(interval);
+  }, []);
+
+  // Playback scrubber animation
+  useEffect(() => {
+    if (!isPlaying) return;
+    const t = setInterval(() => {
+      setPlaybackProgress((p) => (p >= 100 ? 0 : p + 2));
+    }, 400);
+    return () => clearInterval(t);
+  }, [isPlaying]);
+
+  // Actions
+  const handleRotatePassword = (id) => {
+    const now = new Date();
+    const formatted = `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, '0')}-${String(now.getDate()).padStart(2, '0')} ${String(now.getHours()).padStart(2, '0')}:${String(now.getMinutes()).padStart(2, '0')}`;
+    setVaultItems((prev) =>
+      prev.map((item) =>
+        item.id === id ? { ...item, lastRotated: formatted, status: 'Compliant' } : item
+      )
+    );
+    showToast(`Password rotated & re-encrypted for vault item ${id}`, 'success');
+  };
+
+  const handleJitDecision = (id, decision) => {
+    setJitRequests((prev) =>
+      prev.map((req) =>
+        req.id === id
+          ? {
+              ...req,
+              status: decision === 'Approve' ? 'Active' : 'Rejected',
+              checker: 'admin.ciso (You)',
+            }
+          : req
+      )
+    );
+    showToast(
+      `JIT Request ${id} ${decision === 'Approve' ? 'approved — time-limited session activated' : 'rejected and logged'}`,
+      decision === 'Approve' ? 'success' : 'warning'
+    );
+  };
+
+  const handleBreakGlassSubmit = (e) => {
+    e.preventDefault();
+    if (!breakGlassForm.code.trim() || !breakGlassForm.reason.trim()) {
+      showToast('Dual-custody code and business justification are required.', 'error');
+      return;
+    }
+    const newReq = {
+      id: `BG-${Math.floor(1000 + Math.random() * 9000)}`,
+      requester: 'admin.ciso (Break-Glass)',
+      role: 'Emergency Override',
+      target: breakGlassForm.target,
+      ticket: `EMRG-${Math.floor(1000 + Math.random() * 8999)}`,
+      duration: '00:30:00',
+      remainingSec: 1800,
+      reason: breakGlassForm.reason,
+      maker: 'admin.ciso',
+      checker: 'DUAL-CUSTODY VERIFIED',
+      status: 'Active',
+    };
+    setJitRequests((prev) => [newReq, ...prev]);
+    setShowBreakGlassModal(false);
+    setBreakGlassForm({ target: 'SWIFT-GW-01', code: '', reason: '' });
+    showToast('CRITICAL: Emergency Break-Glass Access granted. SIEM & BESPM alerted.', 'error');
+  };
+
+  const handleTerminateConfirm = () => {
+    if (!terminateReason.trim()) {
+      showToast('Please enter an incident/authorization reason to terminate.', 'error');
+      return;
+    }
+    setLiveSessions((prev) => prev.filter((s) => s.id !== terminateModalSession.id));
+    showToast(`Session ${terminateModalSession.id} terminated & incident logged in BESPM.`, 'warning');
+    setTerminateModalSession(null);
+    setTerminateReason('');
+  };
+
+  const handleIntegrationAction = (id, action) => {
+    setIntegrations((prev) =>
+      prev.map((item) =>
+        item.id === id
+          ? { ...item, status: 'Healthy', lastSync: 'Just now', latency: `${Math.floor(2 + Math.random() * 4)}ms` }
+          : item
+      )
+    );
+    showToast(`${action} completed successfully for connector ${id}`, 'success');
+  };
+
+  const navItems = [
+    { id: 'dashboard', label: 'Intelligent PAM', icon: LayoutDashboard, badge: null },
+    { id: 'jump', label: 'Secure Jump Server', icon: Terminal, badge: '8' },
+    { id: 'vault', label: 'Privileged Vault', icon: KeyRound, badge: null },
+    { id: 'jit', label: 'JIT Access & Break-Glass', icon: Clock, badge: jitRequests.filter((r) => r.status === 'Pending').length || null },
+    { id: 'sessions', label: 'Session Intelligence', icon: Video, badge: '3' },
+    { id: 'integrations', label: 'Banking Infra', icon: Network, badge: '10' },
+    { id: 'ai', label: 'AI Security Intel', icon: BrainCircuit, badge: 'BESPM' },
+  ];
+
+  // Radial gauge data for AI Security Risk Score
+  const radialScoreData = [{ name: 'Risk', value: 64, fill: '#f59e0b' }];
+
+  // Filtered lists
+  const filteredJumpAssets = useMemo(() => {
+    return JUMP_ASSETS.filter((a) => {
+      const matchProto = jumpFilter === 'ALL' || a.protocol === jumpFilter || a.type.toLowerCase().includes(jumpFilter.toLowerCase());
+      const matchSearch = !globalSearch || a.name.toLowerCase().includes(globalSearch.toLowerCase()) || a.ip.includes(globalSearch);
+      return matchProto && matchSearch;
+    });
+  }, [jumpFilter, globalSearch]);
+
+  const filteredIntegrations = useMemo(() => {
+    return integrations.filter((i) => integrationFilter === 'ALL' || i.category === integrationFilter);
+  }, [integrations, integrationFilter]);
+
+  const filteredSiemLogs = useMemo(() => {
+    return ELASTIC_SIEM_LOGS.filter((l) => siemFilter === 'ALL' || l.level === siemFilter);
+  }, [siemFilter]);
+
+  return (
+    <div className="min-h-screen bg-[#030712] text-slate-100 flex font-sans selection:bg-cyan-500/30 selection:text-cyan-200 overflow-x-hidden">
+      {/* TOAST NOTIFICATION */}
+      {toast && (
+        <div className="fixed bottom-5 right-5 z-[100] flex items-center gap-3 px-4 py-3 rounded-xl border shadow-2xl backdrop-blur-md transition-all animate-bounce"
+             style={{
+               backgroundColor: toast.type === 'error' ? 'rgba(136,19,55,0.92)' : toast.type === 'warning' ? 'rgba(120,53,15,0.92)' : 'rgba(6,78,59,0.92)',
+               borderColor: toast.type === 'error' ? '#f43f5e' : toast.type === 'warning' ? '#f59e0b' : '#10b981',
+             }}>
+          {toast.type === 'error' ? <AlertOctagon className="w-5 h-5 text-rose-300" /> : toast.type === 'warning' ? <AlertTriangle className="w-5 h-5 text-amber-300" /> : <CheckCircle2 className="w-5 h-5 text-emerald-300" />}
+          <span className="text-sm font-medium text-white">{toast.message}</span>
+        </div>
+      )}
+
+      {/* MOBILE OVERLAY */}
+      {mobileMenuOpen && (
+        <div className="fixed inset-0 bg-black/70 z-40 lg:hidden" onClick={() => setMobileMenuOpen(false)} />
+      )}
+
+      {/* LEFT SIDEBAR NAVIGATION */}
+      <aside className={`fixed lg:sticky top-0 left-0 z-50 h-screen bg-[#070b14] border-r border-slate-800/80 flex flex-col transition-all duration-300 ${sidebarOpen ? 'w-64' : 'w-20'} ${mobileMenuOpen ? 'translate-x-0' : '-translate-x-full lg:translate-x-0'}`}>
+        {/* Brand */}
+        <div className="h-16 flex items-center justify-between px-4 border-b border-slate-800/80">
+          <div className="flex items-center gap-3 overflow-hidden">
+            <div className="w-9 h-9 rounded-lg bg-gradient-to-br from-cyan-500 to-blue-600 flex items-center justify-center shadow-lg shadow-cyan-500/20 shrink-0">
+              <Shield className="w-5 h-5 text-white" />
+            </div>
+            {sidebarOpen && (
+              <div className="leading-tight">
+                <div className="font-bold text-sm tracking-wide text-white">AEGIS<span className="text-cyan-400">PAM</span></div>
+                <div className="text-[10px] font-mono text-slate-400 tracking-wider uppercase">Bank Command Center</div>
+              </div>
+            )}
+          </div>
+          <button onClick={() => setSidebarOpen(!sidebarOpen)} className="hidden lg:flex p-1.5 rounded-lg text-slate-400 hover:text-white hover:bg-slate-800/70">
+            <Menu className="w-4 h-4" />
+          </button>
+          <button onClick={() => setMobileMenuOpen(false)} className="lg:hidden p-1.5 rounded-lg text-slate-400 hover:text-white">
+            <X className="w-5 h-5" />
+          </button>
+        </div>
+
+        {/* Navigation Links */}
+        <nav className="flex-1 py-4 px-2.5 space-y-1.5 overflow-y-auto">
+          {navItems.map((item) => {
+            const Icon = item.icon;
+            const active = activeTab === item.id;
+            return (
+              <button
+                key={item.id}
+                onClick={() => { setActiveTab(item.id); setMobileMenuOpen(false); }}
+                className={`w-full flex items-center justify-between px-3 py-2.5 rounded-lg text-sm font-medium transition-all group ${
+                  active
+                    ? 'bg-cyan-500/10 text-cyan-300 border border-cyan-500/30 shadow-[0_0_15px_rgba(6,182,212,0.12)]'
+                    : 'text-slate-400 hover:text-slate-200 hover:bg-slate-800/50 border border-transparent'
+                }`}
+              >
+                <div className="flex items-center gap-3 min-w-0">
+                  <Icon className={`w-4.5 h-4.5 shrink-0 ${active ? 'text-cyan-400' : 'text-slate-500 group-hover:text-slate-300'}`} />
+                  {sidebarOpen && <span className="truncate">{item.label}</span>}
+                </div>
+                {sidebarOpen && item.badge && (
+                  <span className={`px-1.5 py-0.5 text-[10px] font-mono rounded-md ${active ? 'bg-cyan-500/20 text-cyan-300' : 'bg-slate-800 text-slate-400'}`}>
+                    {item.badge}
+                  </span>
+                )}
+              </button>
+            );
+          })}
+        </nav>
+
+        {/* Bottom System Health Mini Card */}
+        {sidebarOpen && (
+          <div className="p-3 m-3 rounded-xl bg-slate-900/70 border border-slate-800/80">
+            <div className="flex items-center justify-between text-xs mb-1.5">
+              <span className="text-slate-400">Zero-Trust Engine</span>
+              <span className="flex items-center gap-1 text-emerald-400 font-mono">
+                <span className="w-1.5 h-1.5 rounded-full bg-emerald-400 animate-pulse" />
+                SYNC
+              </span>
+            </div>
+            <div className="text-[11px] font-mono text-slate-500">BESPM • Elastic SIEM</div>
+          </div>
+        )}
+      </aside>
+
+      {/* MAIN CONTENT AREA */}
+      <div className="flex-1 flex flex-col min-w-0">
+        {/* TOP STATUS BAR */}
+        <header className="h-16 bg-[#070b14]/90 backdrop-blur-md border-b border-slate-800/80 sticky top-0 z-30 px-4 lg:px-6 flex items-center justify-between gap-4">
+          <div className="flex items-center gap-3">
+            <button onClick={() => setMobileMenuOpen(true)} className="lg:hidden p-2 rounded-lg text-slate-400 hover:bg-slate-800">
+              <Menu className="w-5 h-5" />
+            </button>
+            <div className="hidden sm:flex items-center gap-2 px-3 py-1.5 rounded-full bg-amber-500/10 border border-amber-500/30 text-amber-400 text-xs font-mono">
+              <span className="w-2 h-2 rounded-full bg-amber-400 animate-pulse" />
+              THREAT LEVEL: ELEVATED (64/100)
+            </div>
+            <div className="hidden xl:flex items-center gap-2 text-xs text-slate-400 font-mono">
+              <Activity className="w-3.5 h-3.5 text-emerald-400" />
+              <span>Cluster: <span className="text-emerald-400">99.99% Healthy</span></span>
+            </div>
+          </div>
+
+          <div className="flex items-center gap-3">
+            {/* Search Bar */}
+            <div className="relative hidden md:block">
+              <Search className="w-4 h-4 text-slate-500 absolute left-3 top-1/2 -translate-y-1/2" />
+              <input
+                type="text"
+                value={globalSearch}
+                onChange={(e) => setGlobalSearch(e.target.value)}
+                placeholder="Search asset, IP, session..."
+                className="w-56 lg:w-72 pl-9 pr-3 py-1.5 bg-slate-900/90 border border-slate-700/80 rounded-lg text-xs text-slate-200 placeholder:text-slate-500 focus:outline-none focus:border-cyan-500/60"
+              />
+            </div>
+
+            {/* Notification Bell */}
+            <div className="relative">
+              <button
+                onClick={() => setShowNotifications(!showNotifications)}
+                className="relative p-2 rounded-lg bg-slate-900 border border-slate-800 text-slate-300 hover:text-white hover:border-slate-700"
+              >
+                <Bell className="w-4 h-4" />
+                <span className="absolute -top-1 -right-1 w-4 h-4 rounded-full bg-rose-500 text-[10px] font-bold flex items-center justify-center text-white">4</span>
+              </button>
+              {showNotifications && (
+                <div className="absolute right-0 mt-2 w-80 bg-[#0b1120] border border-slate-700 rounded-xl shadow-2xl p-3 z-50">
+                  <div className="flex items-center justify-between mb-2 pb-2 border-b border-slate-800">
+                    <span className="text-xs font-semibold text-white">Live Security Alerts</span>
+                    <span className="text-[10px] font-mono text-cyan-400">REAL-TIME</span>
+                  </div>
+                  <div className="space-y-2 max-h-64 overflow-y-auto">
+                    {INITIAL_HIGH_RISK_ALERTS.map((a) => (
+                      <div key={a.id} className="p-2 rounded-lg bg-slate-900/80 border border-slate-800 text-xs">
+                        <div className="flex justify-between items-center mb-0.5">
+                          <span className={`font-semibold ${a.severity === 'critical' ? 'text-rose-400' : 'text-amber-400'}`}>{a.title}</span>
+                          <span className="text-[10px] font-mono text-slate-500">{a.time}</span>
+                        </div>
+                        <div className="text-slate-400">{a.detail}</div>
+                      </div>
+                    ))}
+                  </div>
+                </div>
+              )}
+            </div>
+
+            {/* Active User */}
+            <div className="flex items-center gap-2.5 pl-3 border-l border-slate-800">
+              <div className="w-8 h-8 rounded-full bg-gradient-to-br from-emerald-500 to-cyan-600 flex items-center justify-center text-xs font-bold text-slate-950">
+                EC
+              </div>
+              <div className="hidden sm:block leading-tight">
+                <div className="text-xs font-semibold text-white">E. Tadesse</div>
+                <div className="text-[10px] font-mono text-cyan-400">CISO / Approver</div>
+              </div>
+            </div>
+          </div>
+        </header>
+
+        {/* MODULE CONTENT */}
+        <main className="flex-1 p-4 lg:p-6 space-y-6 max-w-[1600px] w-full mx-auto">
+
+          {/* ==========================================================
+              MODULE 1: INTELLIGENT PAM DASHBOARD
+             ========================================================== */}
+          {activeTab === 'dashboard' && (
+            <div className="space-y-6">
+              <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+                <div>
+                  <h1 className="text-xl lg:text-2xl font-bold text-white tracking-tight">Intelligent PAM Dashboard</h1>
+                  <p className="text-xs text-slate-400">Real-time privileged session telemetry, risk posture & AI anomaly monitoring for Banking Infrastructure.</p>
+                </div>
+                <div className="flex items-center gap-2">
+                  <button onClick={() => setActiveTab('jump')} className="px-3.5 py-2 rounded-lg bg-cyan-500 hover:bg-cyan-400 text-slate-950 text-xs font-semibold flex items-center gap-1.5 transition">
+                    <Terminal className="w-3.5 h-3.5" /> Launch Jump Session
+                  </button>
+                  <button onClick={() => setShowBreakGlassModal(true)} className="px-3.5 py-2 rounded-lg bg-rose-500/15 hover:bg-rose-500/25 border border-rose-500/40 text-rose-400 text-xs font-semibold flex items-center gap-1.5 transition">
+                    <AlertOctagon className="w-3.5 h-3.5" /> Break-Glass
+                  </button>
+                </div>
+              </div>
+
+              {/* KPI Cards Row */}
+              <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-6 gap-4">
+                {[
+                  { label: 'Live Privileged Sessions', val: liveSessions.length, sub: '2 Dual-Control', color: 'emerald', pulse: true, icon: Radio },
+                  { label: 'Active Administrators', val: '18', sub: '100% MFA Verified', color: 'cyan', icon: UserCheck },
+                  { label: 'High-Risk Attempts (24h)', val: '14', sub: '+3 vs yesterday', color: 'rose', icon: ShieldAlert },
+                  { label: 'Account Exposure Score', val: '21%', sub: 'Low Exposure', color: 'amber', icon: KeyRound },
+                  { label: 'Recording Storage', val: '4.8 TB', sub: '92% WORM Retained', color: 'cyan', icon: HardDrive },
+                ].map((k, idx) => {
+                  const Icon = k.icon;
+                  return (
+                    <div key={idx} className="bg-[#0b1120] border border-slate-800/90 rounded-xl p-4 hover:border-slate-700 transition">
+                      <div className="flex items-center justify-between mb-2">
+                        <span className="text-[11px] font-medium text-slate-400">{k.label}</span>
+                        <Icon className="w-4 h-4 text-slate-500" />
+                      </div>
+                      <div className="flex items-baseline gap-2">
+                        <span className="text-2xl font-bold font-mono text-white">{k.val}</span>
+                        {k.pulse && <span className="w-2 h-2 rounded-full bg-emerald-400 animate-pulse" />}
+                      </div>
+                      <div className="text-[11px] text-slate-400 mt-1">{k.sub}</div>
+                    </div>
+                  );
+                })}
+
+                {/* AI Risk Score Radial Card */}
+                <div className="bg-[#0b1120] border border-amber-500/30 rounded-xl p-3 flex items-center justify-between">
+                  <div>
+                    <div className="text-[11px] font-medium text-amber-400">AI Security Risk</div>
+                    <div className="text-2xl font-bold font-mono text-white mt-0.5">64<span className="text-xs text-slate-500">/100</span></div>
+                    <div className="text-[10px] text-slate-400">Elevated • UEBA</div>
+                  </div>
+                  <div className="w-16 h-16">
+                    <ResponsiveContainer width="100%" height="100%">
+                      <RadialBarChart innerRadius="70%" outerRadius="100%" data={radialScoreData} startAngle={90} endAngle={-270}>
+                        <PolarAngleAxis type="number" domain={[0, 100]} angleAxisId={0} tick={false} />
+                        <RadialBar background={{ fill: '#1e293b' }} dataKey="value" cornerRadius={8} />
+                      </RadialBarChart>
+                    </ResponsiveContainer>
+                  </div>
+                </div>
+              </div>
+
+              {/* Charts Row */}
+              <div className="grid grid-cols-1 lg:grid-cols-3 gap-4">
+                <div className="lg:col-span-2 bg-[#0b1120] border border-slate-800/90 rounded-xl p-5">
+                  <div className="flex items-center justify-between mb-4">
+                    <div>
+                      <h3 className="text-sm font-semibold text-white">Privileged Access Volume vs. Anomalies</h3>
+                      <p className="text-xs text-slate-400">Last 15 hours across Core Banking, SWIFT & Network Perimeter</p>
+                    </div>
+                    <span className="text-[11px] font-mono text-cyan-400 bg-cyan-500/10 px-2.5 py-1 rounded-md border border-cyan-500/20">Live Telemetry</span>
+                  </div>
+                  <div className="h-60">
+                    <ResponsiveContainer width="100%" height="100%">
+                      <AreaChart data={ACCESS_VOLUME_DATA}>
+                        <defs>
+                          <linearGradient id="colorSessions" x1="0" y1="0" x2="0" y2="1">
+                            <stop offset="5%" stopColor="#06b6d4" stopOpacity={0.35} />
+                            <stop offset="95%" stopColor="#06b6d4" stopOpacity={0} />
+                          </linearGradient>
+                          <linearGradient id="colorAnomalies" x1="0" y1="0" x2="0" y2="1">
+                            <stop offset="5%" stopColor="#f43f5e" stopOpacity={0.45} />
+                            <stop offset="95%" stopColor="#f43f5e" stopOpacity={0} />
+                          </linearGradient>
+                        </defs>
+                        <CartesianGrid strokeDasharray="3 3" stroke="#1e293b" />
+                        <XAxis dataKey="time" stroke="#64748b" fontSize={11} />
+                        <YAxis stroke="#64748b" fontSize={11} />
+                        <Tooltip contentStyle={{ backgroundColor: '#0f172a', borderColor: '#334155', borderRadius: '8px', fontSize: '12px' }} />
+                        <Area type="monotone" dataKey="sessions" name="Privileged Sessions" stroke="#06b6d4" strokeWidth={2} fillOpacity={1} fill="url(#colorSessions)" />
+                        <Area type="monotone" dataKey="anomalies" name="Anomalies" stroke="#f43f5e" strokeWidth={2} fillOpacity={1} fill="url(#colorAnomalies)" />
+                      </AreaChart>
+                    </ResponsiveContainer>
+                  </div>
+                </div>
+
+                <div className="bg-[#0b1120] border border-slate-800/90 rounded-xl p-5">
+                  <div className="mb-4">
+                    <h3 className="text-sm font-semibold text-white">Risk Score by Infrastructure Tier</h3>
+                    <p className="text-xs text-slate-400">Weighted privilege exposure index</p>
+                  </div>
+                  <div className="h-60">
+                    <ResponsiveContainer width="100%" height="100%">
+                      <BarChart data={RISK_BY_TIER_DATA} layout="vertical" margin={{ left: 10 }}>
+                        <CartesianGrid strokeDasharray="3 3" stroke="#1e293b" horizontal={false} />
+                        <XAxis type="number" domain={[0, 100]} stroke="#64748b" fontSize={11} />
+                        <YAxis dataKey="tier" type="category" stroke="#94a3b8" fontSize={11} width={76} />
+                        <Tooltip contentStyle={{ backgroundColor: '#0f172a', borderColor: '#334155', borderRadius: '8px', fontSize: '12px' }} />
+                        <Bar dataKey="score" radius={[0, 6, 6, 0]} barSize={18}>
+                          {RISK_BY_TIER_DATA.map((entry, idx) => (
+                            <Cell key={idx} fill={entry.fill} />
+                          ))}
+                        </Bar>
+                      </BarChart>
+                    </ResponsiveContainer>
+                  </div>
+                </div>
+              </div>
+
+              {/* Live Sessions Table + Alerts Feed */}
+              <div className="grid grid-cols-1 xl:grid-cols-3 gap-4">
+                <div className="xl:col-span-2 bg-[#0b1120] border border-slate-800/90 rounded-xl overflow-hidden">
+                  <div className="p-4 border-b border-slate-800/90 flex items-center justify-between">
+                    <div className="flex items-center gap-2">
+                      <span className="w-2 h-2 rounded-full bg-emerald-400 animate-pulse" />
+                      <h3 className="text-sm font-semibold text-white">Live Privileged Sessions</h3>
+                    </div>
+                    <span className="text-xs font-mono text-slate-400">{liveSessions.length} active</span>
+                  </div>
+                  <div className="overflow-x-auto">
+                    <table className="w-full text-left border-collapse">
+                      <thead>
+                        <tr className="border-b border-slate-800 text-[11px] uppercase tracking-wider text-slate-500 bg-slate-900/40">
+                          <th className="py-3 px-4">Session ID</th>
+                          <th className="py-3 px-4">Admin User</th>
+                          <th className="py-3 px-4">Target Asset</th>
+                          <th className="py-3 px-4">Protocol</th>
+                          <th className="py-3 px-4">Duration</th>
+                          <th className="py-3 px-4">Risk Score</th>
+                          <th className="py-3 px-4 text-right">Actions</th>
+                        </tr>
+                      </thead>
+                      <tbody className="divide-y divide-slate-800/60 text-xs">
+                        {liveSessions.map((s) => (
+                          <tr key={s.id} className="hover:bg-slate-800/30 transition">
+                            <td className="py-3 px-4 font-mono text-cyan-400">{s.id}</td>
+                            <td className="py-3 px-4 font-medium text-slate-200">{s.user}</td>
+                            <td className="py-3 px-4">
+                              <div className="font-mono text-slate-200">{s.asset}</div>
+                              <div className="text-[10px] font-mono text-slate-500">{s.ip}</div>
+                            </td>
+                            <td className="py-3 px-4">
+                              <span className="px-2 py-0.5 rounded bg-slate-800 border border-slate-700 font-mono text-[10px] text-slate-300">{s.protocol}</span>
+                            </td>
+                            <td className="py-3 px-4 font-mono text-slate-300">{s.duration}</td>
+                            <td className="py-3 px-4"><RiskBadge score={s.risk} /></td>
+                            <td className="py-3 px-4 text-right space-x-1.5 whitespace-nowrap">
+                              <button
+                                onClick={() => { setActiveTab('sessions'); showToast(`Inspecting live session ${s.id}`, 'info'); }}
+                                className="px-2.5 py-1 rounded-md bg-cyan-500/10 hover:bg-cyan-500/20 text-cyan-300 border border-cyan-500/30 text-[11px]"
+                              >
+                                View Live
+                              </button>
+                              <button
+                                onClick={() => setTerminateModalSession(s)}
+                                className="px-2.5 py-1 rounded-md bg-rose-500/10 hover:bg-rose-500/20 text-rose-400 border border-rose-500/30 text-[11px]"
+                              >
+                                Terminate
+                              </button>
+                            </td>
+                          </tr>
+                        ))}
+                      </tbody>
+                    </table>
+                  </div>
+                </div>
+
+                {/* High-Risk Alerts Feed */}
+                <div className="bg-[#0b1120] border border-slate-800/90 rounded-xl p-4 flex flex-col">
+                  <div className="flex items-center justify-between mb-3">
+                    <h3 className="text-sm font-semibold text-white">High-Risk Alerts & Exposure</h3>
+                    <span className="text-[10px] font-mono text-rose-400 bg-rose-500/10 px-2 py-0.5 rounded border border-rose-500/30">LIVE FEED</span>
+                  </div>
+                  <div className="space-y-2.5 flex-1">
+                    {INITIAL_HIGH_RISK_ALERTS.map((alert) => (
+                      <div key={alert.id} className="p-3 rounded-lg bg-slate-900/70 border border-slate-800 hover:border-slate-700 transition">
+                        <div className="flex items-center justify-between mb-1">
+                          <span className={`text-xs font-semibold flex items-center gap-1.5 ${alert.severity === 'critical' ? 'text-rose-400' : alert.severity === 'high' ? 'text-amber-400' : 'text-cyan-400'}`}>
+                            <AlertTriangle className="w-3.5 h-3.5" />
+                            {alert.title}
+                          </span>
+                          <span className="text-[10px] font-mono text-slate-500">{alert.time}</span>
+                        </div>
+                        <p className="text-[11px] text-slate-400">{alert.detail}</p>
+                      </div>
+                    ))}
+                  </div>
+                </div>
+              </div>
+            </div>
+          )}
+
+          {/* ==========================================================
+              MODULE 2: SECURE JUMP SERVER
+             ========================================================== */}
+          {activeTab === 'jump' && (
+            <div className="space-y-6">
+              <div>
+                <h1 className="text-xl lg:text-2xl font-bold text-white">Secure Jump Server</h1>
+                <p className="text-xs text-slate-400">Zero-credential isolated protocol brokering with full session proxying and live recording.</p>
+              </div>
+
+              {/* Protocol Filter Grid */}
+              <div className="grid grid-cols-2 sm:grid-cols-4 lg:grid-cols-7 gap-3">
+                {[
+                  { id: 'ALL', label: 'All Assets', icon: Layers },
+                  { id: 'SSH', label: 'SSH Access', icon: Terminal },
+                  { id: 'RDP', label: 'Windows RDP', icon: Monitor },
+                  { id: 'Linux Server', label: 'Linux Server', icon: Server },
+                  { id: 'DB', label: 'Database', icon: Database },
+                  { id: 'WEB', label: 'Web Admin', icon: Globe },
+                  { id: 'K8S', label: 'Kubernetes', icon: Cpu },
+                ].map((p) => {
+                  const Icon = p.icon;
+                  const active = jumpFilter === p.id;
+                  return (
+                    <button
+                      key={p.id}
+                      onClick={() => setJumpFilter(p.id)}
+                      className={`p-3 rounded-xl border flex flex-col items-center gap-1.5 text-xs font-medium transition ${
+                        active ? 'bg-cyan-500/15 border-cyan-500/50 text-cyan-300 shadow-lg shadow-cyan-500/10' : 'bg-[#0b1120] border-slate-800 text-slate-400 hover:border-slate-700 hover:text-slate-200'
+                      }`}
+                    >
+                      <Icon className="w-5 h-5" />
+                      <span>{p.label}</span>
+                    </button>
+                  );
+                })}
+              </div>
+
+              {/* Asset Inventory Table */}
+              <div className="bg-[#0b1120] border border-slate-800 rounded-xl overflow-hidden">
+                <div className="p-4 border-b border-slate-800 flex items-center justify-between">
+                  <h3 className="text-sm font-semibold text-white">Managed Jump Targets ({filteredJumpAssets.length})</h3>
+                  <span className="text-[11px] font-mono text-emerald-400 flex items-center gap-1.5">
+                    <Lock className="w-3.5 h-3.5" /> Zero-Trust Proxy Active
+                  </span>
+                </div>
+                <div className="overflow-x-auto">
+                  <table className="w-full text-left border-collapse">
+                    <thead>
+                      <tr className="border-b border-slate-800 text-[11px] uppercase tracking-wider text-slate-500 bg-slate-900/40">
+                        <th className="py-3 px-4">Asset & IP</th>
+                        <th className="py-3 px-4">Protocol / Type</th>
+                        <th className="py-3 px-4">Security Zone</th>
+                        <th className="py-3 px-4">MFA Policy</th>
+                        <th className="py-3 px-4">Latency</th>
+                        <th className="py-3 px-4">Status</th>
+                        <th className="py-3 px-4 text-right">Launch</th>
+                      </tr>
+                    </thead>
+                    <tbody className="divide-y divide-slate-800/60 text-xs">
+                      {filteredJumpAssets.map((a) => (
+                        <tr key={a.id} className="hover:bg-slate-800/30">
+                          <td className="py-3 px-4">
+                            <div className="font-semibold text-white">{a.name}</div>
+                            <div className="font-mono text-[10px] text-slate-400">{a.ip}</div>
+                          </td>
+                          <td className="py-3 px-4 font-mono text-cyan-300">{a.type}</td>
+                          <td className="py-3 px-4">
+                            <span className={`px-2 py-0.5 rounded text-[10px] font-mono border ${a.zone.includes('SWIFT') ? 'bg-rose-500/15 text-rose-400 border-rose-500/30' : 'bg-slate-800 text-slate-300 border-slate-700'}`}>
+                              {a.zone}
+                            </span>
+                          </td>
+                          <td className="py-3 px-4 text-slate-300">{a.mfa}</td>
+                          <td className="py-3 px-4 font-mono text-emerald-400">{a.latency}</td>
+                          <td className="py-3 px-4">
+                            <span className={`inline-flex items-center gap-1.5 px-2 py-0.5 rounded-full text-[10px] font-mono ${a.status === 'Online' ? 'bg-emerald-500/10 text-emerald-400' : 'bg-amber-500/10 text-amber-400'}`}>
+                              <span className={`w-1.5 h-1.5 rounded-full ${a.status === 'Online' ? 'bg-emerald-400' : 'bg-amber-400'}`} />
+                              {a.status}
+                            </span>
+                          </td>
+                          <td className="py-3 px-4 text-right">
+                            <button
+                              onClick={() => setJumpModalAsset(a)}
+                              className="px-3 py-1.5 rounded-lg bg-cyan-500/15 hover:bg-cyan-500 text-cyan-300 hover:text-slate-950 border border-cyan-500/30 font-semibold transition"
+                            >
+                              Launch Isolated Session
+                            </button>
+                          </td>
+                        </tr>
+                      ))}
+                    </tbody>
+                  </table>
+                </div>
+              </div>
+            </div>
+          )}
+
+          {/* ==========================================================
+              MODULE 3: PRIVILEGED ACCOUNT VAULT
+             ========================================================== */}
+          {activeTab === 'vault' && (
+            <div className="space-y-6">
+              <div>
+                <h1 className="text-xl lg:text-2xl font-bold text-white">Privileged Account Vault</h1>
+                <p className="text-xs text-slate-400">HSM-backed AES-256 encrypted credential storage, automatic rotation, SSH key protection & checkout prevention.</p>
+              </div>
+
+              <div className="grid grid-cols-2 lg:grid-cols-5 gap-4">
+                {[
+                  { label: 'Total Vaulted Credentials', val: '1,284', sub: 'AES-256-GCM' },
+                  { label: 'Rotation Compliance', val: '98.4%', sub: '1 pending window' },
+                  { label: 'SSH Keys Managed', val: '342', sub: 'Ed25519 / RSA-4096' },
+                  { label: 'Service Accounts', val: '196', sub: 'Auto-discovery ON' },
+                  { label: 'Checkout Prevention', val: 'ENFORCED', sub: 'Zero plaintext view', highlight: true },
+                ].map((m, i) => (
+                  <div key={i} className={`p-4 rounded-xl border ${m.highlight ? 'bg-emerald-500/10 border-emerald-500/30' : 'bg-[#0b1120] border-slate-800'}`}>
+                    <div className="text-[11px] text-slate-400">{m.label}</div>
+                    <div className={`text-xl font-bold font-mono mt-1 ${m.highlight ? 'text-emerald-400' : 'text-white'}`}>{m.val}</div>
+                    <div className="text-[10px] text-slate-500 mt-0.5">{m.sub}</div>
+                  </div>
+                ))}
+              </div>
+
+              <div className="bg-[#0b1120] border border-slate-800 rounded-xl overflow-hidden">
+                <div className="overflow-x-auto">
+                  <table className="w-full text-left border-collapse">
+                    <thead>
+                      <tr className="border-b border-slate-800 text-[11px] uppercase tracking-wider text-slate-500 bg-slate-900/40">
+                        <th className="py-3 px-4">Account & Target</th>
+                        <th className="py-3 px-4">Type / Secret</th>
+                        <th className="py-3 px-4">Encrypted Value</th>
+                        <th className="py-3 px-4">Rotation Schedule</th>
+                        <th className="py-3 px-4">Last Rotated</th>
+                        <th className="py-3 px-4">Injection Mode</th>
+                        <th className="py-3 px-4 text-right">Actions</th>
+                      </tr>
+                    </thead>
+                    <tbody className="divide-y divide-slate-800/60 text-xs">
+                      {vaultItems.map((v) => (
+                        <tr key={v.id} className="hover:bg-slate-800/30">
+                          <td className="py-3 px-4">
+                            <div className="font-mono font-semibold text-cyan-300">{v.account}</div>
+                            <div className="text-[11px] text-slate-400">{v.asset}</div>
+                          </td>
+                          <td className="py-3 px-4">
+                            <div className="text-slate-200">{v.type}</div>
+                            <div className="text-[10px] font-mono text-slate-500">{v.auth}</div>
+                          </td>
+                          <td className="py-3 px-4 font-mono">
+                            <div className="flex items-center gap-2">
+                              <Lock className="w-3.5 h-3.5 text-emerald-400" />
+                              <span className="text-slate-300">
+                                {revealedIds[v.id] ? 'AUDIT-LOGGED::REDACTED' : '••••••••••••••••'}
+                              </span>
+                            </div>
+                          </td>
+                          <td className="py-3 px-4 text-slate-300">{v.rotation}</td>
+                          <td className="py-3 px-4 font-mono text-slate-400">{v.lastRotated}</td>
+                          <td className="py-3 px-4">
+                            <span className="px-2 py-0.5 rounded bg-cyan-500/10 border border-cyan-500/30 text-cyan-300 font-mono text-[10px]">{v.injection}</span>
+                          </td>
+                          <td className="py-3 px-4 text-right space-x-2 whitespace-nowrap">
+                            <button
+                              onClick={() => {
+                                setRevealedIds((p) => ({ ...p, [v.id]: !p[v.id] }));
+                                showToast(`Checkout prevention enforced — plaintext hidden & audit event logged`, 'info');
+                              }}
+                              className="px-2.5 py-1 rounded-md bg-slate-800 hover:bg-slate-700 text-slate-300 border border-slate-700 text-[11px]"
+                            >
+                              {revealedIds[v.id] ? 'Mask' : 'Audit Check'}
+                            </button>
+                            <button
+                              onClick={() => handleRotatePassword(v.id)}
+                              className="px-2.5 py-1 rounded-md bg-emerald-500/15 hover:bg-emerald-500/25 text-emerald-400 border border-emerald-500/30 text-[11px] inline-flex items-center gap-1"
+                            >
+                              <RefreshCw className="w-3 h-3" /> Rotate Now
+                            </button>
+                          </td>
+                        </tr>
+                      ))}
+                    </tbody>
+                  </table>
+                </div>
+              </div>
+            </div>
+          )}
+
+          {/* ==========================================================
+              MODULE 4: JUST-IN-TIME (JIT) PRIVILEGED ACCESS
+             ========================================================== */}
+          {activeTab === 'jit' && (
+            <div className="space-y-6">
+              <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+                <div>
+                  <h1 className="text-xl lg:text-2xl font-bold text-white">Just-in-Time (JIT) Privileged Access</h1>
+                  <p className="text-xs text-slate-400">Maker-checker authorization, ticket-based elevation, time-limited countdowns & auto-revocation.</p>
+                </div>
+                <button
+                  onClick={() => setShowBreakGlassModal(true)}
+                  className="px-4 py-2.5 rounded-xl bg-gradient-to-r from-rose-600 to-red-600 hover:from-rose-500 hover:to-red-500 text-white text-xs font-bold shadow-lg shadow-rose-600/25 flex items-center gap-2 transition"
+                >
+                  <AlertOctagon className="w-4 h-4" />
+                  Emergency Break-Glass Access
+                </button>
+              </div>
+
+              <div className="grid grid-cols-1 gap-4">
+                {jitRequests.map((req) => (
+                  <div key={req.id} className="bg-[#0b1120] border border-slate-800 rounded-xl p-5 flex flex-col lg:flex-row lg:items-center justify-between gap-4 hover:border-slate-700 transition">
+                    <div className="space-y-1.5">
+                      <div className="flex flex-wrap items-center gap-2">
+                        <span className="font-mono text-xs text-cyan-400 font-semibold">{req.id}</span>
+                        <span className="font-mono text-[11px] px-2 py-0.5 rounded bg-slate-800 border border-slate-700 text-slate-300">{req.ticket}</span>
+                        <span className={`px-2 py-0.5 rounded-full text-[10px] font-mono font-semibold border ${
+                          req.status === 'Active' ? 'bg-emerald-500/15 text-emerald-400 border-emerald-500/30' :
+                          req.status === 'Pending' ? 'bg-amber-500/15 text-amber-400 border-amber-500/30' :
+                          req.status === 'Rejected' ? 'bg-rose-500/15 text-rose-400 border-rose-500/30' :
+                          'bg-slate-800 text-slate-400 border-slate-700'
+                        }`}>
+                          {req.status.toUpperCase()}
+                        </span>
+                      </div>
+                      <div className="text-sm font-semibold text-white">
+                        {req.requester} <span className="text-slate-500 font-normal">({req.role})</span> → <span className="font-mono text-cyan-300">{req.target}</span>
+                      </div>
+                      <p className="text-xs text-slate-400">{req.reason}</p>
+                      <div className="text-[11px] font-mono text-slate-500">
+                        Maker: <span className="text-slate-300">{req.maker}</span> • Checker: <span className="text-slate-300">{req.checker}</span>
+                      </div>
+                    </div>
+
+                    <div className="flex items-center gap-4 shrink-0">
+                      <div className="text-right">
+                        <div className="text-[10px] uppercase tracking-wider text-slate-500">
+                          {req.status === 'Active' ? 'Auto-Revoke In' : 'Requested Window'}
+                        </div>
+                        <div className={`font-mono text-lg font-bold ${req.status === 'Active' ? 'text-amber-400' : 'text-slate-300'}`}>
+                          {req.status === 'Active' ? formatCountdown(req.remainingSec) : req.duration}
+                        </div>
+                      </div>
+
+                      {req.status === 'Pending' && (
+                        <div className="flex items-center gap-2">
+                          <button
+                            onClick={() => handleJitDecision(req.id, 'Approve')}
+                            className="px-3.5 py-2 rounded-lg bg-emerald-500/15 hover:bg-emerald-500 text-emerald-400 hover:text-slate-950 border border-emerald-500/40 text-xs font-semibold flex items-center gap-1 transition"
+                          >
+                            <Check className="w-3.5 h-3.5" /> Approve
+                          </button>
+                          <button
+                            onClick={() => handleJitDecision(req.id, 'Reject')}
+                            className="px-3.5 py-2 rounded-lg bg-rose-500/15 hover:bg-rose-500 text-rose-400 hover:text-white border border-rose-500/40 text-xs font-semibold flex items-center gap-1 transition"
+                          >
+                            <X className="w-3.5 h-3.5" /> Reject
+                          </button>
+                        </div>
+                      )}
+                    </div>
+                  </div>
+                ))}
+              </div>
+            </div>
+          )}
+
+          {/* ==========================================================
+              MODULE 5: SESSION INTELLIGENCE
+             ========================================================== */}
+          {activeTab === 'sessions' && (
+            <div className="space-y-6">
+              <div>
+                <h1 className="text-xl lg:text-2xl font-bold text-white">Session Intelligence & Auditing</h1>
+                <p className="text-xs text-slate-400">Full SSH/RDP session playback, suspicious command detection, DLP file-transfer & clipboard monitoring.</p>
+              </div>
+
+              <div className="grid grid-cols-1 xl:grid-cols-3 gap-5">
+                {/* Recording List */}
+                <div className="space-y-3">
+                  {SESSION_RECORDINGS.map((rec) => {
+                    const active = selectedRecording?.id === rec.id;
+                    return (
+                      <div
+                        key={rec.id}
+                        onClick={() => { setSelectedRecording(rec); setPlaybackProgress(24); setIsPlaying(false); }}
+                        className={`p-4 rounded-xl border cursor-pointer transition ${
+                          active ? 'bg-cyan-500/10 border-cyan-500/50' : 'bg-[#0b1120] border-slate-800 hover:border-slate-700'
+                        }`}
+                      >
+                        <div className="flex justify-between items-center mb-1.5">
+                          <span className="font-mono text-xs text-cyan-400 font-semibold">{rec.id} • {rec.protocol}</span>
+                          <RiskBadge score={rec.risk} />
+                        </div>
+                        <div className="text-sm font-semibold text-white">{rec.asset}</div>
+                        <div className="text-xs text-slate-400 mt-0.5">Admin: {rec.user} • {rec.duration}</div>
+                        <div className="flex items-center gap-3 mt-2 text-[10px] font-mono text-slate-500">
+                          <span>{rec.size}</span>
+                          <span className="text-rose-400">{rec.suspiciousCount} flagged cmds</span>
+                        </div>
+                      </div>
+                    );
+                  })}
+                </div>
+
+                {/* Split-Pane Session Player & Inspector */}
+                <div className="xl:col-span-2 bg-[#0b1120] border border-slate-800 rounded-xl overflow-hidden flex flex-col">
+                  <div className="p-4 border-b border-slate-800 flex flex-wrap items-center justify-between gap-3">
+                    <div>
+                      <div className="text-sm font-semibold text-white flex items-center gap-2">
+                        <Video className="w-4 h-4 text-cyan-400" />
+                        Playback Inspector: {selectedRecording.asset} ({selectedRecording.session})
+                      </div>
+                      <div className="text-[11px] font-mono text-slate-400">{selectedRecording.date} • Admin: {selectedRecording.user}</div>
+                    </div>
+                    <button
+                      onClick={() => setTerminateModalSession({ id: selectedRecording.session, asset: selectedRecording.asset })}
+                      className="px-3 py-1.5 rounded-lg bg-rose-500/15 hover:bg-rose-500 text-rose-400 hover:text-white border border-rose-500/40 text-xs font-semibold flex items-center gap-1.5 transition"
+                    >
+                      <Power className="w-3.5 h-3.5" /> Terminate Session
+                    </button>
+                  </div>
+
+                  {/* Simulated Playback Screen */}
+                  <div className="bg-[#020617] p-4 font-mono text-xs border-b border-slate-800 space-y-2 min-h-[160px]">
+                    <div className="text-emerald-400">[PROXY] Secure isolated session recording verified (SHA-256)</div>
+                    {selectedRecording.commands.map((c, idx) => (
+                      <div key={idx} className={`p-2 rounded border ${
+                        c.flag === 'critical' ? 'bg-rose-500/15 border-rose-500/40 text-rose-300' :
+                        c.flag === 'high' ? 'bg-amber-500/15 border-amber-500/40 text-amber-300' :
+                        'border-transparent text-slate-300'
+                      }`}>
+                        <span className="text-slate-500 mr-2">[{c.t}]</span>
+                        <span className="text-cyan-400 mr-1">$</span>
+                        <span>{c.cmd}</span>
+                        {c.note && <div className="text-[10px] mt-1 font-sans text-rose-400 flex items-center gap-1"><FileWarning className="w-3 h-3" /> {c.note}</div>}
+                      </div>
+                    ))}
+                  </div>
+
+                  {/* Scrubber Controls */}
+                  <div className="p-4 border-b border-slate-800 flex items-center gap-3 bg-slate-900/50">
+                    <button onClick={() => setIsPlaying(!isPlaying)} className="w-8 h-8 rounded-full bg-cyan-500 hover:bg-cyan-400 text-slate-950 flex items-center justify-center shrink-0">
+                      {isPlaying ? <Pause className="w-4 h-4" /> : <Play className="w-4 h-4 ml-0.5" />}
+                    </button>
+                    <input
+                      type="range"
+                      min="0"
+                      max="100"
+                      value={playbackProgress}
+                      onChange={(e) => setPlaybackProgress(Number(e.target.value))}
+                      className="flex-1 accent-cyan-500"
+                    />
+                    <span className="font-mono text-xs text-slate-400 w-12 text-right">{playbackProgress}%</span>
+                  </div>
+
+                  {/* File Transfer & Clipboard Tabs */}
+                  <div className="grid grid-cols-1 md:grid-cols-2 divide-y md:divide-y-0 md:divide-x divide-slate-800 p-4 gap-4">
+                    <div>
+                      <h4 className="text-xs font-semibold text-white mb-2 flex items-center gap-1.5">
+                        <FileCode2 className="w-3.5 h-3.5 text-amber-400" /> File-Transfer Monitoring (SFTP/SCP)
+                      </h4>
+                      {selectedRecording.fileTransfers.length === 0 ? (
+                        <div className="text-xs text-slate-500">No file transfers recorded.</div>
+                      ) : (
+                        <div className="space-y-2">
+                          {selectedRecording.fileTransfers.map((ft, idx) => (
+                            <div key={idx} className="p-2 rounded bg-slate-900/80 border border-slate-800 text-[11px] font-mono flex justify-between">
+                              <div>
+                                <div className="text-slate-200">{ft.file}</div>
+                                <div className="text-slate-500">{ft.dir} • {ft.size}</div>
+                              </div>
+                              <span className={`px-1.5 py-0.5 h-fit rounded ${ft.status === 'Blocked' || ft.status === 'Quarantined' ? 'bg-rose-500/20 text-rose-400' : 'bg-emerald-500/20 text-emerald-400'}`}>
+                                {ft.status}
+                              </span>
+                            </div>
+                          ))}
+                        </div>
+                      )}
+                    </div>
+                    <div className="md:pl-4 pt-4 md:pt-0">
+                      <h4 className="text-xs font-semibold text-white mb-2 flex items-center gap-1.5">
+                        <ClipboardList className="w-3.5 h-3.5 text-cyan-400" /> Clipboard Monitoring
+                      </h4>
+                      <div className="space-y-2">
+                        {selectedRecording.clipboardEvents.map((cb, idx) => (
+                          <div key={idx} className="p-2 rounded bg-slate-900/80 border border-slate-800 text-[11px] font-mono flex justify-between">
+                            <span className="text-slate-300">[{cb.time}] {cb.action}</span>
+                            <span className="text-amber-400">{cb.status}</span>
+                          </div>
+                        ))}
+                      </div>
+                    </div>
+                  </div>
+                </div>
+              </div>
+            </div>
+          )}
+
+          {/* ==========================================================
+              MODULE 6: BANKING INFRASTRUCTURE INTEGRATION
+             ========================================================== */}
+          {activeTab === 'integrations' && (
+            <div className="space-y-6">
+              <div>
+                <h1 className="text-xl lg:text-2xl font-bold text-white">Banking Infrastructure Integration</h1>
+                <p className="text-xs text-slate-400">Live connector health, API sync status & privileged account discovery across core banking assets.</p>
+              </div>
+
+              <div className="flex flex-wrap gap-2">
+                {['ALL', 'Network & Security', 'Identity', 'Core Banking & Payments', 'Servers & DB', 'Cloud-Native'].map((cat) => (
+                  <button
+                    key={cat}
+                    onClick={() => setIntegrationFilter(cat)}
+                    className={`px-3 py-1.5 rounded-lg text-xs font-medium border transition ${
+                      integrationFilter === cat ? 'bg-cyan-500/15 border-cyan-500/50 text-cyan-300' : 'bg-[#0b1120] border-slate-800 text-slate-400 hover:text-slate-200'
+                    }`}
+                  >
+                    {cat}
+                  </button>
+                ))}
+              </div>
+
+              <div className="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-3 gap-4">
+                {filteredIntegrations.map((item) => (
+                  <div key={item.id} className={`bg-[#0b1120] border rounded-xl p-5 flex flex-col justify-between gap-4 transition ${item.highSec ? 'border-rose-500/40 shadow-[0_0_20px_rgba(244,63,94,0.08)]' : 'border-slate-800 hover:border-slate-700'}`}>
+                    <div>
+                      <div className="flex items-start justify-between gap-2 mb-2">
+                        <div>
+                          <div className="text-sm font-semibold text-white">{item.name}</div>
+                          <div className="text-[11px] text-slate-400">{item.category} • {item.zone}</div>
+                        </div>
+                        <span className={`px-2 py-0.5 rounded-full text-[10px] font-mono ${item.status === 'Healthy' ? 'bg-emerald-500/15 text-emerald-400' : 'bg-amber-500/15 text-amber-400'}`}>
+                          {item.status}
+                        </span>
+                      </div>
+                      {item.highSec && (
+                        <div className="inline-flex items-center gap-1 px-2 py-0.5 rounded bg-rose-500/15 border border-rose-500/30 text-rose-400 text-[10px] font-mono mb-3">
+                          <ShieldAlert className="w-3 h-3" /> HIGH-SECURITY ZONE
+                        </div>
+                      )}
+                      <div className="grid grid-cols-3 gap-2 text-xs bg-slate-900/60 p-2.5 rounded-lg border border-slate-800/80">
+                        <div><div className="text-[10px] text-slate-500">Accounts</div><div className="font-mono text-white font-semibold">{item.accounts}</div></div>
+                        <div><div className="text-[10px] text-slate-500">Latency</div><div className="font-mono text-emerald-400">{item.latency}</div></div>
+                        <div><div className="text-[10px] text-slate-500">Last Sync</div><div className="font-mono text-slate-300">{item.lastSync}</div></div>
+                      </div>
+                    </div>
+                    <div className="flex items-center gap-2">
+                      <button
+                        onClick={() => handleIntegrationAction(item.id, 'Connection test')}
+                        className="flex-1 py-1.5 rounded-lg bg-slate-800 hover:bg-slate-700 text-slate-200 text-xs font-medium border border-slate-700 transition"
+                      >
+                        Test Connection
+                      </button>
+                      <button
+                        onClick={() => handleIntegrationAction(item.id, 'Sync')}
+                        className="flex-1 py-1.5 rounded-lg bg-cyan-500/15 hover:bg-cyan-500/25 text-cyan-300 text-xs font-medium border border-cyan-500/30 transition"
+                      >
+                        Sync Now
+                      </button>
+                    </div>
+                  </div>
+                ))}
+              </div>
+            </div>
+          )}
+
+          {/* ==========================================================
+              MODULE 7: AI SECURITY INTELLIGENCE
+             ========================================================== */}
+          {activeTab === 'ai' && (
+            <div className="space-y-6">
+              <div>
+                <h1 className="text-xl lg:text-2xl font-bold text-white">AI Security Intelligence (UEBA)</h1>
+                <p className="text-xs text-slate-400">Behavioral analytics, insider-threat scoring, risk-based access decisions, BESPM & Elastic SIEM correlation.</p>
+              </div>
+
+              {/* UEBA Metrics */}
+              <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
+                {[
+                  { label: 'Unusual Admin Behavior', val: '3 Flagged', color: 'text-rose-400' },
+                  { label: 'Account Misuse Detection', val: '2 Active', color: 'text-amber-400' },
+                  { label: 'Insider-Threat Indicators', val: 'Low-Med', color: 'text-cyan-400' },
+                  { label: 'BESPM Auto-Incidents', val: '12 (7d)', color: 'text-emerald-400' },
+                ].map((u, i) => (
+                  <div key={i} className="bg-[#0b1120] border border-slate-800 rounded-xl p-4">
+                    <div className="text-xs text-slate-400">{u.label}</div>
+                    <div className={`text-xl font-bold font-mono mt-1 ${u.color}`}>{u.val}</div>
+                  </div>
+                ))}
+              </div>
+
+              {/* BESPM + Risk Policy Matrix */}
+              <div className="grid grid-cols-1 lg:grid-cols-2 gap-5">
+                <div className="bg-[#0b1120] border border-slate-800 rounded-xl p-5">
+                  <h3 className="text-sm font-semibold text-white mb-3 flex items-center gap-2">
+                    <Zap className="w-4 h-4 text-amber-400" /> Automatic Incident Generation (BESPM)
+                  </h3>
+                  <div className="space-y-3">
+                    {BESPM_INCIDENTS.map((inc) => (
+                      <div key={inc.id} className="p-3 rounded-lg bg-slate-900/70 border border-slate-800 flex justify-between items-start gap-3">
+                        <div>
+                          <div className="flex items-center gap-2 mb-0.5">
+                            <span className="font-mono text-xs text-cyan-400 font-semibold">{inc.id}</span>
+                            <span className={`px-1.5 py-0.5 rounded text-[10px] font-mono ${inc.severity === 'Critical' ? 'bg-rose-500/20 text-rose-400' : 'bg-amber-500/20 text-amber-400'}`}>{inc.severity}</span>
+                          </div>
+                          <div className="text-xs font-medium text-white">{inc.title}</div>
+                          <div className="text-[11px] text-slate-400 mt-0.5">{inc.user} → {inc.asset}</div>
+                        </div>
+                        <div className="text-right shrink-0">
+                          <div className="text-[10px] font-mono text-emerald-400">{inc.status}</div>
+                          <div className="text-[10px] text-slate-500">{inc.time}</div>
+                        </div>
+                      </div>
+                    ))}
+                  </div>
+                </div>
+
+                <div className="bg-[#0b1120] border border-slate-800 rounded-xl p-5">
+                  <h3 className="text-sm font-semibold text-white mb-3 flex items-center gap-2">
+                    <Sliders className="w-4 h-4 text-cyan-400" /> Risk-Based Access Decisions Policy Matrix
+                  </h3>
+                  <div className="space-y-2.5 text-xs">
+                    {[
+                      { range: '0 - 39 (Low)', action: 'Allow + Standard Session Recording', badge: 'bg-emerald-500/15 text-emerald-400' },
+                      { range: '40 - 69 (Medium)', action: 'Step-Up Hardware FIDO2 MFA + Live Telemetry', badge: 'bg-cyan-500/15 text-cyan-400' },
+                      { range: '70 - 84 (High)', action: 'Dual-Control Approval + Clipboard/DLP Lock', badge: 'bg-amber-500/15 text-amber-400' },
+                      { range: '85 - 100 (Critical)', action: 'Auto-Terminate Session + Create BESPM Incident', badge: 'bg-rose-500/15 text-rose-400' },
+                    ].map((row, idx) => (
+                      <div key={idx} className="flex items-center justify-between p-3 rounded-lg bg-slate-900/70 border border-slate-800">
+                        <span className={`px-2 py-0.5 rounded font-mono text-[11px] ${row.badge}`}>{row.range}</span>
+                        <span className="text-slate-300 text-right">{row.action}</span>
+                      </div>
+                    ))}
+                  </div>
+                </div>
+              </div>
+
+              {/* Elastic SIEM Correlation Stream */}
+              <div className="bg-[#0b1120] border border-slate-800 rounded-xl overflow-hidden">
+                <div className="p-4 border-b border-slate-800 flex flex-wrap items-center justify-between gap-2">
+                  <h3 className="text-sm font-semibold text-white">Elastic SIEM Correlation Log Stream</h3>
+                  <div className="flex gap-1.5">
+                    {['ALL', 'CRITICAL', 'HIGH', 'WARN', 'INFO'].map((lvl) => (
+                      <button
+                        key={lvl}
+                        onClick={() => setSiemFilter(lvl)}
+                        className={`px-2.5 py-1 rounded text-[10px] font-mono border ${siemFilter === lvl ? 'bg-cyan-500/20 border-cyan-500/40 text-cyan-300' : 'bg-slate-900 border-slate-800 text-slate-400'}`}
+                      >
+                        {lvl}
+                      </button>
+                    ))}
+                  </div>
+                </div>
+                <div className="p-4 bg-[#020617] font-mono text-[11px] space-y-2 overflow-x-auto">
+                  {filteredSiemLogs.map((log, i) => (
+                    <div key={i} className="p-2.5 rounded bg-slate-900/60 border border-slate-800/80 whitespace-nowrap">
+                      <span className="text-slate-500">{log.ts}</span>{' '}
+                      <span className={log.level === 'CRITICAL' ? 'text-rose-400 font-bold' : log.level === 'HIGH' ? 'text-amber-400 font-bold' : 'text-cyan-400'}>[{log.level}]</span>{' '}
+                      <span className="text-slate-200">{JSON.stringify({ event: log.event, user: log.user, src: log.src, rule: log.rule, risk_score: log.score })}</span>
+                    </div>
+                  ))}
+                </div>
+              </div>
+            </div>
+          )}
+        </main>
+      </div>
+
+      {/* ==========================================================
+          MODAL: SIMULATED JUMP SERVER CONSOLE
+         ========================================================== */}
+      {jumpModalAsset && (
+        <div className="fixed inset-0 z-50 bg-black/80 backdrop-blur-sm flex items-center justify-center p-4">
+          <div className="w-full max-w-3xl bg-[#020617] border border-cyan-500/40 rounded-2xl shadow-2xl overflow-hidden">
+            <div className="px-4 py-3 bg-slate-900 border-b border-slate-800 flex items-center justify-between">
+              <div className="flex items-center gap-2">
+                <span className="w-2.5 h-2.5 rounded-full bg-rose-500 animate-pulse" />
+                <span className="font-mono text-xs text-white font-semibold">REC • Isolated Proxy → {jumpModalAsset.name} ({jumpModalAsset.ip})</span>
+              </div>
+              <button onClick={() => setJumpModalAsset(null)} className="text-slate-400 hover:text-white"><X className="w-4 h-4" /></button>
+            </div>
+            <div className="p-5 font-mono text-xs space-y-2 text-slate-300 h-72 overflow-y-auto">
+              <div className="text-cyan-400">[AEGIS-PAM-PROXY] Establishing encrypted tunnel ({jumpModalAsset.protocol})...</div>
+              <div className="text-emerald-400">[VAULT] Zero-credential ephemeral secret injected seamlessly. Plaintext hidden.</div>
+              <div className="text-amber-400">[MFA] {jumpModalAsset.mfa} verified for session.</div>
+              <div className="text-slate-500">----------------------------------------------------------------------</div>
+              <div>Connected to <span className="text-white">{jumpModalAsset.name}</span> ({jumpModalAsset.zone})</div>
+              <div>All keystrokes, clipboard events, and file transfers are recorded and audited in real time.</div>
+              <div className="pt-2 text-emerald-400">
+                pam-proxy@{jumpModalAsset.name.toLowerCase()}:~$ <span className="animate-pulse">_</span>
+              </div>
+            </div>
+            <div className="px-4 py-3 bg-slate-900 border-t border-slate-800 flex justify-end gap-2">
+              <button onClick={() => { setJumpModalAsset(null); showToast('Isolated jump session closed & archived.', 'info'); }} className="px-4 py-1.5 rounded-lg bg-rose-600 hover:bg-rose-500 text-white text-xs font-semibold">
+                Disconnect Session
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* ==========================================================
+          MODAL: EMERGENCY BREAK-GLASS ACCESS
+         ========================================================== */}
+      {showBreakGlassModal && (
+        <div className="fixed inset-0 z-50 bg-black/80 backdrop-blur-sm flex items-center justify-center p-4">
+          <form onSubmit={handleBreakGlassSubmit} className="w-full max-w-lg bg-[#0b1120] border border-rose-500/50 rounded-2xl shadow-2xl p-6 space-y-4">
+            <div className="flex items-center justify-between">
+              <div className="flex items-center gap-2 text-rose-400 font-bold text-base">
+                <AlertOctagon className="w-5 h-5" /> Emergency Break-Glass Override
+              </div>
+              <button type="button" onClick={() => setShowBreakGlassModal(false)} className="text-slate-400 hover:text-white"><X className="w-5 h-5" /></button>
+            </div>
+            <p className="text-xs text-slate-400">This critical action bypasses standard scheduling, initiates 30-minute maximum recording, and immediately pages the CISO & SOC via BESPM.</p>
+            <div>
+              <label className="block text-xs text-slate-300 mb-1">Target Critical Asset</label>
+              <select
+                value={breakGlassForm.target}
+                onChange={(e) => setBreakGlassForm({ ...breakGlassForm, target: e.target.value })}
+                className="w-full bg-slate-900 border border-slate-700 rounded-lg px-3 py-2 text-xs text-white"
+              >
+                <option>SWIFT-GW-01</option>
+                <option>Oracle-CBS-Prod</option>
+                <option>FortiGate-600-DMZ</option>
+                <option>CS9300-Core-01</option>
+              </select>
+            </div>
+            <div>
+              <label className="block text-xs text-slate-300 mb-1">Dual-Custody Authorization Code</label>
+              <input
+                type="password"
+                placeholder="Enter 8-digit dual-custody token"
+                value={breakGlassForm.code}
+                onChange={(e) => setBreakGlassForm({ ...breakGlassForm, code: e.target.value })}
+                className="w-full bg-slate-900 border border-slate-700 rounded-lg px-3 py-2 text-xs font-mono text-white"
+              />
+            </div>
+            <div>
+              <label className="block text-xs text-slate-300 mb-1">Business Justification & Incident ID</label>
+              <textarea
+                rows={3}
+                placeholder="Describe emergency banking outage or incident..."
+                value={breakGlassForm.reason}
+                onChange={(e) => setBreakGlassForm({ ...breakGlassForm, reason: e.target.value })}
+                className="w-full bg-slate-900 border border-slate-700 rounded-lg px-3 py-2 text-xs text-white"
+              />
+            </div>
+            <div className="flex justify-end gap-2 pt-2">
+              <button type="button" onClick={() => setShowBreakGlassModal(false)} className="px-4 py-2 rounded-lg bg-slate-800 text-slate-300 text-xs font-semibold">Cancel</button>
+              <button type="submit" className="px-4 py-2 rounded-lg bg-rose-600 hover:bg-rose-500 text-white text-xs font-bold">Authorize Break-Glass</button>
+            </div>
+          </form>
+        </div>
+      )}
+
+      {/* ==========================================================
+          MODAL: TERMINATE SESSION WORKFLOW
+         ========================================================== */}
+      {terminateModalSession && (
+        <div className="fixed inset-0 z-50 bg-black/80 backdrop-blur-sm flex items-center justify-center p-4">
+          <div className="w-full max-w-md bg-[#0b1120] border border-rose-500/40 rounded-2xl p-6 space-y-4">
+            <h3 className="text-base font-bold text-white flex items-center gap-2">
+              <Power className="w-5 h-5 text-rose-400" /> Terminate Session {terminateModalSession.id}
+            </h3>
+            <p className="text-xs text-slate-400">Authorized workflow termination for <span className="font-mono text-cyan-400">{terminateModalSession.asset}</span>. Provide a reason to log into BESPM.</p>
+            <textarea
+              rows={3}
+              value={terminateReason}
+              onChange={(e) => setTerminateReason(e.target.value)}
+              placeholder="e.g., Suspicious SQL DDL command detected..."
+              className="w-full bg-slate-900 border border-slate-700 rounded-lg px-3 py-2 text-xs text-white"
+            />
+            <div className="flex justify-end gap-2">
+              <button onClick={() => setTerminateModalSession(null)} className="px-3.5 py-1.5 rounded-lg bg-slate-800 text-slate-300 text-xs">Cancel</button>
+              <button onClick={handleTerminateConfirm} className="px-3.5 py-1.5 rounded-lg bg-rose-600 hover:bg-rose-500 text-white text-xs font-semibold">Confirm Termination</button>
+            </div>
+          </div>
+        </div>
+      )}
+    </div>
+  );
+}

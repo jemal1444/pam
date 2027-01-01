@@ -148,22 +148,22 @@ export function AlertCenter({
         type="button"
         onClick={() => setOpen((v) => !v)}
         aria-label="Open security alert center"
-        className="relative px-2.5 py-1.5 rounded-lg bg-[#0f1625] hover:bg-[#17233b] border border-[#1e2d48] text-slate-300 hover:text-white inline-flex items-center gap-1.5 cursor-pointer"
+        className="relative px-3 py-2 rounded-lg bg-[#0f1625] hover:bg-[#17233b] border border-[#22324f] text-slate-200 hover:text-white inline-flex items-center gap-1.5 cursor-pointer"
       >
-        <Bell size={14} />
+        <Bell size={16} />
         {unread.length > 0 && (
-          <span className="font-mono text-[11px] tabular-nums text-rose-400 font-semibold">
+          <span className="font-mono text-xs tabular-nums text-rose-400 font-semibold">
             {unread.length}
           </span>
         )}
       </button>
 
       {open && (
-        <div className="absolute right-0 mt-2 w-[360px] max-w-[92vw] bg-[#0d1424] border border-[#243657] rounded-xl shadow-2xl overflow-hidden z-50 no-print">
-          <div className="px-4 py-3 border-b border-[#1b2a44] flex items-center justify-between gap-2">
+        <div className="absolute right-0 mt-2 w-[380px] max-w-[92vw] bg-[#0d1424] border border-[#263a5e] rounded-xl shadow-2xl overflow-hidden z-50 no-print">
+          <div className="px-4 py-3.5 border-b border-[#1b2a44] flex items-center justify-between gap-2">
             <div>
-              <div className="text-xs font-semibold text-white">Alert Center</div>
-              <div className="text-[11px] text-slate-400">
+              <div className="text-sm font-semibold text-white">Alert Center</div>
+              <div className="text-xs text-slate-400">
                 {unread.length} unacknowledged · {alerts.length} active signals
               </div>
             </div>
@@ -171,9 +171,9 @@ export function AlertCenter({
               <button
                 type="button"
                 onClick={() => onAcknowledgeAll(unread.map((u) => u.id))}
-                className="text-[11px] text-blue-400 hover:text-blue-300 inline-flex items-center gap-1 cursor-pointer"
+                className="text-xs text-cyan-400 hover:text-cyan-300 inline-flex items-center gap-1 cursor-pointer"
               >
-                <CheckCheck size={12} /> Mark all read
+                <CheckCheck size={14} /> Mark all read
               </button>
             )}
           </div>

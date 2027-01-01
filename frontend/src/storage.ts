@@ -15,7 +15,9 @@ export type StoredBackup = {
   networkChanges: unknown[];
   containmentLog: unknown[];
   auditLog: unknown[];
+  databaseActivities?: unknown[];
   recurringSchedules?: unknown[];
+  infraConnectors?: unknown[];
 };
 
 export function loadLocalBackup(): StoredBackup | null {

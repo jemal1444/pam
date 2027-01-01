@@ -235,6 +235,15 @@ type SessionCommand = {
   flagReason?: string;
 };
 
+type SessionBookmark = {
+  id: string;
+  offsetSec: number;
+  timestamp: string;
+  label: string;
+  createdBy: string;
+  createdAt: string;
+};
+
 type RecordedSession = {
   id: string;
   user: string;
@@ -255,6 +264,22 @@ type RecordedSession = {
   clipboardEvents: number;
   ticketRef: string;
   commands: SessionCommand[];
+  bookmarks?: SessionBookmark[];
+};
+
+type InfraConnector = {
+  id: string;
+  name: string;
+  category: 'Identity' | 'Network & FW' | 'Core & SWIFT' | 'Servers & DB' | 'Cloud & API';
+  vendor: string;
+  protocol: string;
+  endpoint: string;
+  status: 'Connected' | 'Degraded' | 'Disconnected';
+  latencyMs: number;
+  syncedObjects: number;
+  lastSync: string;
+  lastTested: string;
+  description: string;
 };
 
 type AuditEvent = {
@@ -790,13 +815,14 @@ const initialVendors: VendorAccess[] = [
 ];
 initialVendors.forEach((v) => vendors.set(v.id, v));
 
-const databaseActivities: DatabaseActivity[] = [
+const initialDatabaseActivities: DatabaseActivity[] = [
   { id: 'dba-1', timestamp: '21:54:56', dbaUser: 'dawit.dba', dbName: 'CBSPRD1', engine: 'Oracle', statementType: 'EXPORT', targetObject: 'cbs_core.customer_kyc', rowsAffected: 148920, sensitiveTable: true, ticketRef: 'INC-2026-9821', status: 'Blocked', snippet: 'EXPDP cbs_core/**** tables=customer_kyc directory=EXT_DUMP' },
   { id: 'dba-2', timestamp: '21:54:43', dbaUser: 'dawit.dba', dbName: 'CBSPRD1', engine: 'Oracle', statementType: 'SELECT', targetObject: 'cbs_core.customer_kyc', rowsAffected: 148920, sensitiveTable: true, ticketRef: 'INC-2026-9821', status: 'Flagged', snippet: "SELECT COUNT(*) FROM cbs_core.customer_kyc WHERE branch_code = '001';" },
   { id: 'dba-3', timestamp: '20:11:04', dbaUser: 'dawit.dba', dbName: 'WALLET_PRD', engine: 'MySQL', statementType: 'DDL', targetObject: 'wallet_ledger_idx', rowsAffected: 0, sensitiveTable: false, ticketRef: 'CHG-2026-4391', status: 'Allowed', snippet: 'ALTER TABLE wallet_audit ADD INDEX idx_created_at (created_at);' },
   { id: 'dba-4', timestamp: '18:35:22', dbaUser: 'bi.operator', dbName: 'BI_DWH_PRD', engine: 'PostgreSQL', statementType: 'SELECT', targetObject: 'analytics.daily_branch_summary', rowsAffected: 412, sensitiveTable: false, ticketRef: 'REQ-2026-7710', status: 'Allowed', snippet: 'SELECT branch_id, txn_volume FROM analytics.daily_branch_summary LIMIT 500;' },
   { id: 'dba-5', timestamp: '17:02:18', dbaUser: 'temp.dba.02', dbName: 'CBSPRD1', engine: 'Oracle', statementType: 'GRANT', targetObject: 'ROLE_CBS_FIN_WRITE', rowsAffected: 1, sensitiveTable: true, ticketRef: 'NONE', status: 'Blocked', snippet: 'GRANT ROLE_CBS_FIN_WRITE TO svc_report_ext;' },
 ];
+const databaseActivities: DatabaseActivity[] = initialDatabaseActivities.map((d) => ({ ...d }));
 
 const networkChanges: NetworkChange[] = [
   { id: 'nc-1', device: 'fg-dc-prd-01.sec.local', vendor: 'FortiGate', operator: 'yohannes.net', changeSummary: 'Proposed DR Vault replication rule (Policy #108)', ticketRef: 'CHG-2026-4418', approvalStatus: 'Pending', backupHash: 'a1b9c8d7e6f5...', diffPreview: '+ set srcintf "port2"\n+ set dstintf "vpn-dr"\n+ set action accept\n+ set logtraffic all', timestamp: '20:40:42' },
@@ -830,6 +856,20 @@ const containmentLog: ContainmentAction[] = [
   { id: 'ca-2', action: 'Blocked Outbound Vendor SCP', target: 'vnd.temenos01 -> mw-tom-prd-04', operator: 'Vendor Gateway Policy', incidentRef: 'INC-2026-9842', status: 'Completed', timestamp: '22:03:25' },
   { id: 'ca-3', action: 'Reject Dormant Tier-0 Grant', target: 'solomon.legacy -> ad-dc01', operator: 'sara.approver', incidentRef: 'INC-2026-9701', status: 'Completed', timestamp: '18:10:12' },
 ];
+
+const initialInfraConnectors: InfraConnector[] = [
+  { id: 'conn-ad', name: 'Active Directory', category: 'Identity', vendor: 'Microsoft AD / LDAPS', protocol: 'LDAPS:636', endpoint: 'ldaps://ad-dc01.bank.local:636', status: 'Connected', latencyMs: 11, syncedObjects: 1842, lastSync: '2m ago', lastTested: '2m ago', description: 'Privileged OU sync, Tier-0 group governance, and Kerberos ticket monitoring.' },
+  { id: 'conn-exch', name: 'Exchange Server', category: 'Identity', vendor: 'Microsoft Exchange SE', protocol: 'PowerShell / HTTPS', endpoint: 'https://mail-mgmt.bank.local/powershell', status: 'Connected', latencyMs: 24, syncedObjects: 318, lastSync: '6m ago', lastTested: '6m ago', description: 'Restricted Exchange Admin Center & constrained PowerShell mailbox ops.' },
+  { id: 'conn-fg', name: 'FortiGate Perimeter FW', category: 'Network & FW', vendor: 'Fortinet FortiOS 7.4', protocol: 'SSH / HTTPS API', endpoint: 'https://fg-dc-prd-01.sec.local:8443', status: 'Connected', latencyMs: 14, syncedObjects: 164, lastSync: '1m ago', lastTested: '1m ago', description: 'Policy backup diffing, jump-subnet ACL verification, and admin session proxy.' },
+  { id: 'conn-fw', name: 'FortiWeb WAF', category: 'Network & FW', vendor: 'Fortinet FortiWeb 7.4', protocol: 'HTTPS REST API', endpoint: 'https://fw-waf-prd-01.sec.local/api/v2', status: 'Connected', latencyMs: 19, syncedObjects: 72, lastSync: '5m ago', lastTested: '5m ago', description: 'Protects web banking portals and logs privileged signature updates.' },
+  { id: 'conn-cs9300', name: 'Cisco CS9300 Core', category: 'Network & FW', vendor: 'Cisco Catalyst 9300 / NX-OS', protocol: 'SSH / TACACS+', endpoint: 'ssh://core-cs9300-01.net.local:22', status: 'Connected', latencyMs: 9, syncedObjects: 94, lastSync: '3m ago', lastTested: '3m ago', description: 'Core switching fabric CLI brokering, enable secret rotation, and config backups.' },
+  { id: 'conn-os', name: 'Linux / Windows Fleet', category: 'Servers & DB', vendor: 'RHEL 9 / Windows Server 2022', protocol: 'SSH / RDP / WinRM', endpoint: 'broker://os-fleet.bank.local', status: 'Connected', latencyMs: 16, syncedObjects: 612, lastSync: '4m ago', lastTested: '4m ago', description: 'Agentless ephemeral SSH cert injection and NLA-enforced RDP bastions.' },
+  { id: 'conn-db', name: 'Oracle / MySQL Cluster', category: 'Servers & DB', vendor: 'Oracle 19c RAC / MySQL 8', protocol: 'JDBC / DB Proxy', endpoint: 'proxy://db-gw.bank.local:1521', status: 'Connected', latencyMs: 13, syncedObjects: 48, lastSync: '2m ago', lastTested: '2m ago', description: 'DDL/DML auditing, dynamic short-lived DB leases, and bulk export blocking.' },
+  { id: 'conn-cbs', name: 'Core Banking (CBS)', category: 'Core & SWIFT', vendor: 'Temenos T24 Transact', protocol: 'SSH / HTTPS / Oracle', endpoint: 'https://cbs-app-prd-01.bank.local', status: 'Connected', latencyMs: 18, syncedObjects: 28, lastSync: '1m ago', lastTested: '1m ago', description: 'COB worker supervision, production change gating, and financial SoD controls.' },
+  { id: 'conn-swift', name: 'SWIFT High-Security Zone', category: 'Core & SWIFT', vendor: 'SWIFT Alliance Access', protocol: 'Isolated HTTPS / SSH', endpoint: 'https://swf-aa-prd-01.swift.local', status: 'Connected', latencyMs: 7, syncedObjects: 12, lastSync: '30s ago', lastTested: '30s ago', description: 'Mandatory dual-custody access, HSM custodian vaulting, and CSP compliance checks.' },
+  { id: 'conn-k8s', name: 'Kubernetes / API Gateways', category: 'Cloud & API', vendor: 'OpenShift 4.16 / Kong GW', protocol: 'OIDC / K8s Exec API', endpoint: 'https://ocp-pay-prd.bank.local:6443', status: 'Degraded', latencyMs: 84, syncedObjects: 136, lastSync: '19m ago', lastTested: '19m ago', description: 'Short-lived kubeconfig certs, namespace RBAC brokering, and API token vaulting.' },
+];
+const infraConnectors: InfraConnector[] = initialInfraConnectors.map((c) => ({ ...c }));
 
 // Tamper-evident SHA-256 hash-chained audit ledger
 const auditLog: AuditEvent[] = [];
@@ -1290,7 +1330,9 @@ app.get('/api/v1/state/export', (_req: Request, res: Response) => {
     networkChanges,
     containmentLog,
     auditLog,
+    databaseActivities,
     recurringSchedules: Array.from(recurringSchedules.values()),
+    infraConnectors,
   });
 });
 
@@ -1300,19 +1342,20 @@ app.post('/api/v1/state/restore', (req: Request, res: Response) => {
     res.json({ restored: false, revision: stateRevision });
     return;
   }
-  if (Array.isArray(payload.assets) && payload.assets.length > 0) {
+  const allowEmpty = Boolean(payload.revision && payload.revision > 0);
+  if (Array.isArray(payload.assets) && (allowEmpty || payload.assets.length > 0)) {
     assets.clear();
     payload.assets.forEach((a: Asset) => { if (a?.id) assets.set(a.id, a); });
   }
-  if (Array.isArray(payload.users) && payload.users.length > 0) {
+  if (Array.isArray(payload.users) && (allowEmpty || payload.users.length > 0)) {
     users.clear();
     payload.users.forEach((u: PamUser) => { if (u?.id) users.set(u.id, u); });
   }
-  if (Array.isArray(payload.vaultItems) && payload.vaultItems.length > 0) {
+  if (Array.isArray(payload.vaultItems) && (allowEmpty || payload.vaultItems.length > 0)) {
     vaultItems.clear();
     payload.vaultItems.forEach((v: VaultItem) => { if (v?.id) vaultItems.set(v.id, v); });
   }
-  if (Array.isArray(payload.accessRequests) && payload.accessRequests.length > 0) {
+  if (Array.isArray(payload.accessRequests) && (allowEmpty || payload.accessRequests.length > 0)) {
     accessRequests.clear();
     payload.accessRequests.forEach((r: RequestRecord) => {
       if (r?.id) {
@@ -1324,38 +1367,65 @@ app.post('/api/v1/state/restore', (req: Request, res: Response) => {
       }
     });
   }
-  if (Array.isArray(payload.sessions) && payload.sessions.length > 0) {
+  if (Array.isArray(payload.sessions) && (allowEmpty || payload.sessions.length > 0)) {
     sessions.clear();
     payload.sessions.forEach((s: RecordedSession) => { if (s?.id) sessions.set(s.id, s); });
   }
-  if (Array.isArray(payload.riskBehaviors) && payload.riskBehaviors.length > 0) {
+  if (Array.isArray(payload.riskBehaviors) && (allowEmpty || payload.riskBehaviors.length > 0)) {
     riskBehaviors.clear();
     payload.riskBehaviors.forEach((b: RiskBehaviorRecord) => { if (b?.id) riskBehaviors.set(b.id, b); });
   }
-  if (Array.isArray(payload.vendors) && payload.vendors.length > 0) {
+  if (Array.isArray(payload.vendors) && (allowEmpty || payload.vendors.length > 0)) {
     vendors.clear();
     payload.vendors.forEach((v: VendorAccess) => { if (v?.id) vendors.set(v.id, v); });
   }
-  if (Array.isArray(payload.networkChanges) && payload.networkChanges.length > 0) {
+  if (Array.isArray(payload.networkChanges) && (allowEmpty || payload.networkChanges.length > 0)) {
     networkChanges.length = 0;
     networkChanges.push(...payload.networkChanges);
   }
-  if (Array.isArray(payload.containmentLog) && payload.containmentLog.length > 0) {
+  if (Array.isArray(payload.containmentLog) && (allowEmpty || payload.containmentLog.length > 0)) {
     containmentLog.length = 0;
     containmentLog.push(...payload.containmentLog);
+  }
+  if (Array.isArray(payload.databaseActivities) && (allowEmpty || payload.databaseActivities.length > 0)) {
+    databaseActivities.length = 0;
+    databaseActivities.push(...payload.databaseActivities);
   }
   if (Array.isArray(payload.auditLog) && payload.auditLog.length > 0) {
     auditLog.length = 0;
     auditLog.push(...payload.auditLog);
   }
-  if (Array.isArray(payload.recurringSchedules) && payload.recurringSchedules.length > 0) {
+  if (Array.isArray(payload.recurringSchedules) && (allowEmpty || payload.recurringSchedules.length > 0)) {
     recurringSchedules.clear();
     payload.recurringSchedules.forEach((s: RecurringSchedule) => {
       if (s?.id) recurringSchedules.set(s.id, s);
     });
   }
+  if (Array.isArray(payload.infraConnectors) && payload.infraConnectors.length > 0) {
+    infraConnectors.length = 0;
+    infraConnectors.push(...payload.infraConnectors);
+  }
   bumpRevision();
   res.json({ restored: true, revision: stateRevision });
+});
+
+app.post('/api/v1/state/clear', (req: Request, res: Response) => {
+  const actor = requirePermission(req, res, 'assets:manage', 'sara.approver');
+  if (!actor) return;
+  assets.clear();
+  users.clear();
+  vaultItems.clear();
+  accessRequests.clear();
+  recurringSchedules.clear();
+  sessions.clear();
+  riskBehaviors.clear();
+  vendors.clear();
+  networkChanges.length = 0;
+  containmentLog.length = 0;
+  databaseActivities.length = 0;
+  bumpRevision();
+  appendAudit(actor, 'WORKSPACE_CLEARED', 'SYSTEM', 'operational-data', 'ISO 27001', 'Cleared all sample users and operational mock records; audit ledger preserved.');
+  res.json({ cleared: true, revision: stateRevision });
 });
 
 app.post('/api/v1/state/reset', (req: Request, res: Response) => {
@@ -1379,10 +1449,14 @@ app.post('/api/v1/state/reset', (req: Request, res: Response) => {
   networkChanges.push(...initialNetworkChanges.map((n) => ({ ...n })));
   containmentLog.length = 0;
   containmentLog.push(...initialContainmentLog.map((c) => ({ ...c })));
+  databaseActivities.length = 0;
+  databaseActivities.push(...initialDatabaseActivities.map((d) => ({ ...d })));
   auditLog.length = 0;
   auditLog.push(...initialAuditLog.map((a) => ({ ...a })));
   recurringSchedules.clear();
   initialSchedules.forEach((s) => recurringSchedules.set(s.id, { ...s, daysOfWeek: [...s.daysOfWeek] }));
+  infraConnectors.length = 0;
+  infraConnectors.push(...initialInfraConnectors.map((c) => ({ ...c })));
   stateRevision = 0;
   appendAudit(actor, 'STATE_RESET', 'SYSTEM', 'seed-data', 'ISO 27001', 'Workspace reset to baseline enterprise seed dataset.');
   res.json({ reset: true });
@@ -1461,11 +1535,18 @@ app.get('/api/v1/overview', (_req: Request, res: Response) => {
   const allBehaviors = Array.from(riskBehaviors.values());
 
   const compliantVault = allVault.filter((v) => v.rotationStatus === 'Compliant').length;
-  const rotationCompliance = Math.round((compliantVault / Math.max(allVault.length, 1)) * 100);
+  const rotationCompliance = allVault.length === 0 ? 100 : Math.round((compliantVault / allVault.length) * 100);
   const criticalAlerts = allBehaviors.filter((b) => b.severity === 'CRITICAL' && b.disposition !== 'MITIGATED').length;
   const highAlerts = allBehaviors.filter((b) => b.severity === 'HIGH' && b.disposition !== 'MITIGATED').length;
   const activeSessions = allSessions.filter((s) => s.status === 'Live').length;
   const pendingApprovals = allReqs.filter((r) => r.status === 'PENDING').length;
+  const recordedCoveragePct = allSessions.length === 0 ? 0 : Math.round((allSessions.filter((s) => Boolean(s.recordingHash)).length / allSessions.length) * 100);
+  const blockedViolations24h =
+    databaseActivities.filter((d) => d.status === 'Blocked').length +
+    allSessions.reduce((acc, s) => acc + s.commands.filter((c) => c.flagged).length, 0);
+  const unmanagedAccounts = allUsers.filter((u) => !u.recertified).length;
+  const postureBase = allAssets.length === 0 && allVault.length === 0 && allBehaviors.length === 0 ? 100 : 96;
+  const postureScore = Math.max(40, Math.min(100, Math.round(postureBase - criticalAlerts * 6 - highAlerts * 2 - (100 - rotationCompliance) * 0.25)));
 
   res.json({
     kpis: {
@@ -1475,19 +1556,19 @@ app.get('/api/v1/overview', (_req: Request, res: Response) => {
       dormantAccounts: allUsers.filter((u) => u.status === 'Dormant').length,
       mfaBypassRisk: allUsers.filter((u) => u.mfaMethod === 'Bypass Risk').length,
       activeSessions,
-      recordedCoveragePct: 100,
+      recordedCoveragePct,
       pendingApprovals,
       criticalAlerts,
       highAlerts,
       rotationCompliance,
-      postureScore: Math.max(62, Math.min(98, 94 - criticalAlerts * 5 - (100 - rotationCompliance) * 0.3)),
-      blockedViolations24h: databaseActivities.filter((d) => d.status === 'Blocked').length + 2,
-      unmanagedAccounts: 6,
+      postureScore,
+      blockedViolations24h,
+      unmanagedAccounts,
     },
     assets: allAssets,
     recentSessions: allSessions,
     pendingRequests: allReqs.filter((r) => r.status === 'PENDING'),
-    topAnomalies: allBehaviors.slice(0, 4),
+    topAnomalies: allBehaviors.slice(0, 6),
     gateways: gatewayNodes,
     auditCount: auditLog.length,
   });
@@ -1914,6 +1995,27 @@ app.post('/api/v1/vault/:id/rotate', (req: Request, res: Response) => {
   res.json(item);
 });
 
+app.post('/api/v1/vault/:id/verify-access', (req: Request, res: Response) => {
+  const actor = getSubject(req, 'sara.approver');
+  const item = vaultItems.get(req.params.id as string);
+  if (!item) {
+    res.status(404).json({ error: 'Vault entry not found' });
+    return;
+  }
+  const checkedAt = nowIso();
+  const envelopeDigest = sha256(`${item.secretRef}|${item.accountName}|${checkedAt}`).slice(0, 16);
+  appendAudit(actor, 'SECRET_MASKED_CHECK', 'SECRET_REF', item.accountName, 'PCI DSS / ISO 27001', `Audit-logged integrity check on sealed reference ${item.secretRef} (plaintext remained masked).`);
+  res.json({
+    verified: true,
+    secretRef: item.secretRef,
+    algorithm: 'AES-256-GCM',
+    envelopeDigest,
+    checkedBy: actor,
+    checkedAt,
+    maskedValue: '••••••••••••••••••••••••••••••',
+  });
+});
+
 app.post('/api/v1/vault/:id/checkout', (req: Request, res: Response) => {
   const operator = requirePermission(req, res, 'vault:checkout', 'abebe.cbs');
   if (!operator) return;
@@ -1923,14 +2025,21 @@ app.post('/api/v1/vault/:id/checkout', (req: Request, res: Response) => {
     return;
   }
   if (item.checkedOutBy) {
+    if (item.checkedOutBy !== operator && !hasPermission(operator, 'vault:rotate')) {
+      res.status(409).json({
+        error: `Checkout prevented: ${item.accountName} is exclusively locked by ${item.checkedOutBy} (${item.checkoutExpires ?? 'active lease'}).`,
+      });
+      return;
+    }
+    const prevHolder = item.checkedOutBy;
     item.checkedOutBy = null;
     item.checkoutExpires = null;
-    appendAudit(operator, 'CREDENTIAL_CHECKIN', 'SECRET_REF', item.accountName, 'ISO 27001', `Checked in secret reference ${item.secretRef}; gateway lease revoked.`);
+    appendAudit(operator, 'CREDENTIAL_CHECKIN', 'SECRET_REF', item.accountName, 'ISO 27001', `Checked in secret reference ${item.secretRef} (released from ${prevHolder}); gateway lease revoked.`);
   } else {
     item.checkedOutBy = operator;
     item.checkoutExpires = 'in 60m';
     item.accessCount30d += 1;
-    appendAudit(operator, 'CREDENTIAL_CHECKOUT', 'SECRET_REF', item.accountName, 'ISO 27001', `JIT gateway checkout issued for ${item.accountName} (secret never exposed to browser).`);
+    appendAudit(operator, 'CREDENTIAL_CHECKOUT', 'SECRET_REF', item.accountName, 'ISO 27001', `Exclusive JIT gateway checkout issued for ${item.accountName} (secret never exposed to browser).`);
   }
   bumpRevision();
   res.json(item);
@@ -2008,9 +2117,24 @@ app.post('/api/v1/access-requests', (req: Request, res: Response) => {
     createdAt: nowIso(),
     expiresAt: null,
   };
+  if (isBreakGlass) {
+    const dualCustodyCode = typeof body.dualCustodyCode === 'string' ? body.dualCustodyCode.trim() : '';
+    if (dualCustodyCode.length < 6) {
+      res.status(400).json({ error: 'Emergency Break-Glass requires a valid dual-custody authorization code (at least 6 characters).' });
+      return;
+    }
+  }
+
   accessRequests.set(record.id, record);
   bumpRevision();
-  appendAudit(requester, 'ACCESS_REQUESTED', 'ACCESS_REQUEST', record.id, 'NBE / INSA', `Requested ${requestedMinutes}m ${accessLevel} access to ${record.assetName} (${ticketReference}) — ${steps.length}-stage chain.`);
+  appendAudit(
+    requester,
+    isBreakGlass ? 'BREAK_GLASS_REQUESTED' : 'ACCESS_REQUESTED',
+    'ACCESS_REQUEST',
+    record.id,
+    isBreakGlass ? 'SWIFT CSP / NBE' : 'NBE / INSA',
+    `${isBreakGlass ? 'EMERGENCY BREAK-GLASS (dual-custody verified): ' : ''}Requested ${requestedMinutes}m ${accessLevel} access to ${record.assetName} (${ticketReference}) — ${steps.length}-stage chain.`,
+  );
   res.status(201).json(record);
 });
 
@@ -2528,6 +2652,98 @@ app.post('/api/v1/sessions/:id/command', (req: Request, res: Response) => {
   res.status(201).json(session);
 });
 
+app.post('/api/v1/sessions/proxy-launch', (req: Request, res: Response) => {
+  const operator = requirePermission(req, res, 'session:launch', 'abebe.cbs');
+  if (!operator) return;
+  const assetId = typeof req.body?.assetId === 'string' ? req.body.assetId.trim() : '';
+  const asset = assets.get(assetId);
+  if (!asset) {
+    res.status(404).json({ error: 'Target banking asset not found' });
+    return;
+  }
+  const sessionId = `ses-${Math.floor(9200 + Math.random() * 790)}`;
+  const nowTime = new Date().toTimeString().slice(0, 8);
+  const ticketRef = typeof req.body?.ticketRef === 'string' && req.body.ticketRef.trim() ? req.body.ticketRef.trim() : `JMP-${new Date().getFullYear()}-${Math.floor(1000 + Math.random() * 8999)}`;
+  const gw = asset.category === 'SWIFT' ? 'gw-swift-01' : asset.protocol === 'RDP' || asset.protocol === 'KUBERNETES' ? 'gw-dc1-02' : 'gw-dc1-01';
+  const newSession: RecordedSession = {
+    id: sessionId,
+    user: operator,
+    role: getOperatorRoles(operator)[0] || 'Privileged Operator',
+    target: asset.hostname,
+    assetCategory: asset.category,
+    protocol: asset.protocol,
+    sourceIp: '10.99.0.14',
+    gatewayNode: gw,
+    status: 'Live',
+    riskLevel: asset.criticality === 'CRITICAL' ? 'HIGH' : 'MEDIUM',
+    startedAt: `${new Date().toISOString().slice(0, 10)} ${nowTime}`,
+    durationSec: 1,
+    recordingHash: sha256(`${sessionId}|${operator}|${asset.hostname}|${nowIso()}`),
+    recordingStore: runtimeConfig.sessionRecording.enabled
+      ? `${runtimeConfig.sessionRecording.path.replace(/\/$/, '')}/${sessionId}.cast`
+      : 'recording-disabled',
+    watermarked: true,
+    fileTransfers: 0,
+    clipboardEvents: 0,
+    ticketRef,
+    bookmarks: [],
+    commands: [
+      {
+        offsetSec: 1,
+        timestamp: nowTime,
+        command: `pam-jump connect --target ${asset.hostname} --protocol ${asset.protocol} --zero-cred`,
+        output: `Isolated proxy tunnel established via ${gw} (${asset.ip}).\nAES-256 vault credential injected into broker memory (never exposed to browser).\nLive WORM recording active. Watermark: ${operator} / 10.99.0.14`,
+        flagged: false,
+      },
+    ],
+  };
+  sessions.set(newSession.id, newSession);
+  bumpRevision();
+  appendAudit(operator, 'PROXY_SESSION_LAUNCHED', 'SESSION', newSession.id, 'ISO 27001 / NBE', `Opened isolated zero-credential proxy session to ${asset.name} (${asset.protocol}) via ${gw}.`);
+  res.status(201).json(newSession);
+});
+
+app.post('/api/v1/sessions/:id/bookmarks', (req: Request, res: Response) => {
+  const actor = getSubject(req, 'mulu.soc');
+  const session = sessions.get(req.params.id as string);
+  if (!session) {
+    res.status(404).json({ error: 'Session not found' });
+    return;
+  }
+  const offsetSec = Math.max(0, Math.min(session.durationSec || 60, Math.floor(Number(req.body?.offsetSec ?? 0))));
+  const label = typeof req.body?.label === 'string' && req.body.label.trim() ? req.body.label.trim().slice(0, 120) : `Bookmark at ${offsetSec}s`;
+  const mins = String(Math.floor(offsetSec / 60)).padStart(2, '0');
+  const secs = String(offsetSec % 60).padStart(2, '0');
+  const bookmark: SessionBookmark = {
+    id: `bm-${crypto.randomUUID().slice(0, 6)}`,
+    offsetSec,
+    timestamp: `${mins}:${secs}`,
+    label,
+    createdBy: actor,
+    createdAt: nowIso(),
+  };
+  if (!Array.isArray(session.bookmarks)) session.bookmarks = [];
+  session.bookmarks.push(bookmark);
+  session.bookmarks.sort((a, b) => a.offsetSec - b.offsetSec);
+  bumpRevision();
+  appendAudit(actor, 'SESSION_BOOKMARK_ADDED', 'SESSION', session.id, 'ISO 27001', `Bookmarked ${bookmark.timestamp} on ${session.id}: ${label}`);
+  res.status(201).json({ bookmark, session });
+});
+
+app.delete('/api/v1/sessions/:id/bookmarks/:bookmarkId', (req: Request, res: Response) => {
+  const actor = getSubject(req, 'mulu.soc');
+  const session = sessions.get(req.params.id as string);
+  if (!session) {
+    res.status(404).json({ error: 'Session not found' });
+    return;
+  }
+  const bmId = req.params.bookmarkId as string;
+  session.bookmarks = (session.bookmarks ?? []).filter((b) => b.id !== bmId);
+  bumpRevision();
+  appendAudit(actor, 'SESSION_BOOKMARK_REMOVED', 'SESSION', session.id, 'ISO 27001', `Removed bookmark ${bmId} on ${session.id}.`);
+  res.json({ deleted: true, session });
+});
+
 app.post('/api/v1/sessions/:id/terminate', (req: Request, res: Response) => {
   const subject = getSubject(req, 'mulu.soc');
   const session = sessions.get(req.params.id as string);
@@ -2824,6 +3040,44 @@ app.post('/api/v1/vendors/:id/status', (req: Request, res: Response) => {
 
 app.get('/api/v1/gateways', (_req: Request, res: Response) => {
   res.json(gatewayNodes);
+});
+
+// Banking Infrastructure Connectors
+app.get('/api/v1/connectors', (_req: Request, res: Response) => {
+  res.json(infraConnectors);
+});
+
+app.post('/api/v1/connectors/:id/test', (req: Request, res: Response) => {
+  const actor = getSubject(req, 'sara.approver');
+  const conn = infraConnectors.find((c) => c.id === (req.params.id as string));
+  if (!conn) {
+    res.status(404).json({ error: 'Connector not found' });
+    return;
+  }
+  const latencyMs = conn.id === 'conn-swift' ? Math.floor(5 + Math.random() * 6) : Math.floor(8 + Math.random() * 24);
+  conn.latencyMs = latencyMs;
+  conn.status = 'Connected';
+  conn.lastTested = 'Just now';
+  bumpRevision();
+  appendAudit(actor, 'CONNECTOR_TESTED', 'INFRA_CONNECTOR', conn.id, 'ISO 27001', `Health check passed for ${conn.name} (${conn.endpoint}) — ${latencyMs}ms TLS latency.`);
+  res.json({ ok: true, connector: conn, message: `${conn.name} reachable in ${latencyMs}ms (TLS verified).` });
+});
+
+app.post('/api/v1/connectors/:id/sync', (req: Request, res: Response) => {
+  const actor = getSubject(req, 'sara.approver');
+  const conn = infraConnectors.find((c) => c.id === (req.params.id as string));
+  if (!conn) {
+    res.status(404).json({ error: 'Connector not found' });
+    return;
+  }
+  const delta = Math.floor(Math.random() * 5);
+  conn.syncedObjects += delta;
+  conn.status = 'Connected';
+  conn.lastSync = 'Just now';
+  conn.lastTested = 'Just now';
+  bumpRevision();
+  appendAudit(actor, 'CONNECTOR_SYNCED', 'INFRA_CONNECTOR', conn.id, 'ISO 27001 / NBE', `Synchronized ${conn.syncedObjects} objects from ${conn.name} (+${delta} delta).`);
+  res.json({ ok: true, connector: conn, delta, message: `Synced ${conn.syncedObjects} objects from ${conn.name}.` });
 });
 
 // Audit Trail & Hash-Chain Verification
