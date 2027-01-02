@@ -4,14 +4,14 @@
   --font-sans: "Plus Jakarta Sans", system-ui, -apple-system, sans-serif;
   --font-mono: "IBM Plex Mono", ui-monospace, SFMono-Regular, monospace;
 
-  --color-canvas: #090e1a;
-  --color-surface: #0f1625;
-  --color-panel: #141d30;
-  --color-elevated: #19243b;
-  --color-line: #1e2d48;
-  --color-line-soft: #172338;
-  --color-accent: #3b82f6;
-  --color-accent-hover: #2563eb;
+  --color-canvas: #062152;
+  --color-surface: #092c69;
+  --color-panel: #0c357c;
+  --color-elevated: #124396;
+  --color-line: #1f56b0;
+  --color-line-soft: #17438e;
+  --color-accent: #38bdf8;
+  --color-accent-hover: #0ea5e9;
 }
 
 :root {
@@ -27,17 +27,24 @@ body {
   font-size: 15px;
   line-height: 1.5;
   background-color: var(--color-canvas);
-  color: #f1f5f9;
+  color: #f8fafc;
   letter-spacing: 0.005em;
   overflow-x: hidden;
   -webkit-font-smoothing: antialiased;
+}
+
+.pam-blue-shell {
+  background:
+    radial-gradient(960px circle at 8% 0%, rgba(0, 115, 255, 0.32), transparent 58%),
+    radial-gradient(780px circle at 95% 100%, rgba(56, 189, 248, 0.16), transparent 55%),
+    linear-gradient(155deg, #07265c 0%, #0a3173 48%, #051e49 100%);
 }
 
 .tabular-nums {
   font-variant-numeric: tabular-nums;
 }
 
-/* Subtle dark scrollbars for high-density security console panes */
+/* Subtle blue scrollbars for high-density banking console panes */
 ::-webkit-scrollbar {
   width: 6px;
   height: 6px;
@@ -48,19 +55,19 @@ body {
 }
 
 ::-webkit-scrollbar-thumb {
-  background: #243554;
+  background: #245db5;
   border-radius: 999px;
 }
 
 ::-webkit-scrollbar-thumb:hover {
-  background: #334a73;
+  background: #3676db;
 }
 
 /* Terminal surface styling for session playback */
 .terminal-screen {
   font-family: var(--font-mono);
-  background: #05080f;
-  color: #d8e4f5;
+  background: #04122b;
+  color: #e2eeff;
 }
 
 @keyframes drawerSlideIn {

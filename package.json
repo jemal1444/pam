@@ -14,8 +14,14 @@
   },
   "dependencies": {
     "@tailwindcss/vite": "^4.3.5",
+    "@types/pg": "^8.23.1",
+    "@types/ssh2": "^1.15.6",
+    "@types/ws": "^8.18.2",
     "express": "^4.21.2",
-    "tailwindcss": "^4.3.5"
+    "pg": "^8.23.1",
+    "ssh2": "^2.0.0",
+    "tailwindcss": "^4.3.5",
+    "ws": "^8.23.4"
   },
   "devDependencies": {
     "@types/express": "^5.0.0",

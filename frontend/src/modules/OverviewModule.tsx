@@ -47,8 +47,8 @@ import type {
 
 function TooltipStyle() {
   return {
-    backgroundColor: '#0c1426',
-    border: '1px solid #2b426a',
+    backgroundColor: '#072456',
+    border: '1px solid #2b68c9',
     borderRadius: '10px',
     fontSize: '13px',
     color: '#f8fafc',
@@ -155,9 +155,9 @@ function AnimatedRiskGauge({
   }
 
   return (
-    <div className="relative bg-[#0e1628] border border-[#22324f] rounded-xl p-4 sm:p-5 flex items-center justify-between gap-2 min-h-[126px] transition-colors duration-500 overflow-hidden">
+    <div className="relative bg-[#0b2e6b]/90 border border-[#2258ad]/70 rounded-xl p-4 sm:p-5 flex items-center justify-between gap-2 min-h-[126px] transition-colors duration-500 overflow-hidden shadow-lg shadow-blue-950/20">
       <div className="min-w-0 flex flex-col justify-between h-full">
-        <div className="text-sm font-medium text-slate-300 leading-snug flex items-center gap-1.5">
+        <div className="text-sm font-medium text-sky-100 leading-snug flex items-center gap-1.5">
           <span className="truncate">AI Risk Gauge</span>
           {onRefreshTelemetry && (
             <button
@@ -165,9 +165,9 @@ function AnimatedRiskGauge({
               onClick={() => void handleRefreshClick()}
               title="Refresh telemetry & animate gauge"
               aria-label="Refresh AI risk telemetry"
-              className="p-1 rounded-md text-slate-400 hover:text-cyan-300 hover:bg-[#172642] transition-colors cursor-pointer shrink-0"
+              className="p-1 rounded-md text-sky-200 hover:text-white hover:bg-[#154696] transition-colors cursor-pointer shrink-0"
             >
-              <RefreshCw size={12} className={refreshing ? 'animate-spin text-cyan-300' : ''} />
+              <RefreshCw size={12} className={refreshing ? 'animate-spin text-sky-300' : ''} />
             </button>
           )}
         </div>
@@ -175,20 +175,20 @@ function AnimatedRiskGauge({
           <span className="text-3xl font-bold font-mono tabular-nums text-white transition-colors duration-300">
             {displayScore}
           </span>
-          <span className="text-xs text-slate-400 font-mono">/100</span>
+          <span className="text-xs text-sky-200/80 font-mono">/100</span>
         </div>
-        <div className="text-xs text-slate-300 mt-1 flex flex-wrap items-center gap-x-2 gap-y-0.5">
+        <div className="text-xs text-sky-100 mt-1 flex flex-wrap items-center gap-x-2 gap-y-0.5">
           <span className="font-semibold transition-colors duration-500" style={{ color: primaryColor }}>
             {tier}
           </span>
-          <span className="text-slate-600">·</span>
-          <span className="font-mono text-slate-400">
+          <span className="text-sky-300/50">·</span>
+          <span className="font-mono text-sky-100/85">
             Risk <strong style={{ color: riskArcColor }}>{aiRiskScore}</strong>
           </span>
           {delta !== 0 && (
             <span
               className={`font-mono font-semibold text-[11px] ${
-                delta > 0 ? 'text-emerald-400' : 'text-rose-400'
+                delta > 0 ? 'text-emerald-300' : 'text-rose-300'
               }`}
             >
               {delta > 0 ? `+${delta}` : delta}
@@ -336,7 +336,7 @@ function RiskTrendTooltip({
   if (!active || !payload || payload.length === 0) return null;
   const p = payload[0].payload;
   return (
-    <div className="bg-[#0c1426] border border-[#2b426a] rounded-xl px-3.5 py-2.5 text-xs shadow-xl space-y-1">
+    <div className="bg-[#072456] border border-[#2b68c9] rounded-xl px-3.5 py-2.5 text-xs shadow-xl space-y-1">
       <div className="font-semibold text-white font-mono">{p.date}</div>
       <div className="flex justify-between gap-4 text-slate-300">
         <span>Risk Score</span>
@@ -547,7 +547,7 @@ export function OverviewModule({
         {[1, 2, 3, 4, 5, 6].map((i) => (
           <div
             key={i}
-            className="h-32 bg-[#0e1628] border border-[#22324f] rounded-xl animate-pulse"
+            className="h-32 bg-[#0b2e6b] border border-[#2258ad] rounded-xl animate-pulse"
           />
         ))}
       </div>
@@ -660,7 +660,7 @@ export function OverviewModule({
           <button
             type="button"
             onClick={() => onNavigate('gateways')}
-            className="px-3.5 py-2 rounded-lg bg-[#16243d] hover:bg-[#1f3254] border border-[#2c446e] text-slate-100 text-sm font-medium inline-flex items-center gap-2 cursor-pointer whitespace-nowrap"
+            className="px-3.5 py-2 rounded-lg bg-[#0d357a] hover:bg-[#144599] border border-[#2a67c9] text-white text-sm font-medium inline-flex items-center gap-2 cursor-pointer whitespace-nowrap"
           >
             <Terminal size={15} /> Jump Server
           </button>
@@ -708,34 +708,34 @@ export function OverviewModule({
       {/* Empty State Onboarding Banner when Mock Data is Cleared */}
       {isWorkspaceEmpty && (
         <Panel className="p-8 text-center space-y-4">
-          <div className="mx-auto w-14 h-14 rounded-2xl bg-[#16243d] border border-[#2a3f63] flex items-center justify-center text-cyan-400">
+          <div className="mx-auto w-14 h-14 rounded-2xl bg-[#103c87] border border-sky-300/45 flex items-center justify-center text-sky-300">
             <Server size={26} />
           </div>
           <div className="max-w-xl mx-auto">
-            <h2 className="text-xl font-semibold text-white">Clean Banking PAM Ready</h2>
-            <p className="text-sm text-slate-400 mt-2 leading-relaxed">
-              Mock users and operational records are cleared. Only the bootstrap <span className="font-mono text-cyan-300">admin</span> account is active, and your SHA-256 audit ledger is anchored. Start by creating RBAC users, adding remote Jump Server targets, or registering Vault credentials.
+            <h2 className="text-xl font-semibold text-white">Production Banking PAM Ready</h2>
+            <p className="text-sm text-sky-100/85 mt-2 leading-relaxed">
+              Workspace is clean with zero mock users or sample records. Only the bootstrap <span className="font-mono text-sky-300 font-semibold">admin</span> account is active, and your SHA-256 audit ledger is anchored. Start onboarding RBAC users, remote Jump Server targets, and sealed Vault credentials.
             </p>
           </div>
           <div className="flex flex-wrap items-center justify-center gap-3 pt-1">
             <button
               type="button"
               onClick={() => onNavigate('identity')}
-              className="px-4 py-2.5 rounded-lg bg-cyan-500 hover:bg-cyan-400 text-slate-950 text-sm font-semibold inline-flex items-center gap-2 cursor-pointer"
+              className="px-4 py-2.5 rounded-lg bg-sky-400 hover:bg-sky-300 text-[#041d46] text-sm font-semibold inline-flex items-center gap-2 cursor-pointer"
             >
               <Users size={16} /> Create RBAC Users
             </button>
             <button
               type="button"
               onClick={() => onNavigate('gateways')}
-              className="px-4 py-2.5 rounded-lg bg-blue-600 hover:bg-blue-500 text-white text-sm font-semibold inline-flex items-center gap-2 cursor-pointer"
+              className="px-4 py-2.5 rounded-lg bg-[#1550b8] hover:bg-[#1c60d6] border border-sky-300/40 text-white text-sm font-semibold inline-flex items-center gap-2 cursor-pointer"
             >
               <Terminal size={16} /> Connect via Jump Server
             </button>
             <button
               type="button"
               onClick={() => onNavigate('vault')}
-              className="px-4 py-2.5 rounded-lg bg-[#16243d] hover:bg-[#1f3254] border border-[#2c446e] text-slate-100 text-sm font-medium inline-flex items-center gap-2 cursor-pointer"
+              className="px-4 py-2.5 rounded-lg bg-[#0d357a] hover:bg-[#144599] border border-[#2a67c9] text-white text-sm font-medium inline-flex items-center gap-2 cursor-pointer"
             >
               <KeyRound size={16} /> Add Vault Credential
             </button>
@@ -796,7 +796,7 @@ export function OverviewModule({
           subtitle="Daily privileged access anomaly telemetry computed strictly from live sessions, UEBA events, and audit logs"
           action={
             <div className="flex flex-wrap items-center gap-2">
-              <div className="inline-flex items-center bg-[#0a101d] border border-[#243657] rounded-lg p-0.5">
+              <div className="inline-flex items-center bg-[#072354] border border-[#2258ad] rounded-lg p-0.5">
                 {([7, 14, 30] as const).map((d) => (
                   <button
                     key={d}
@@ -804,8 +804,8 @@ export function OverviewModule({
                     onClick={() => setTrendRange(d)}
                     className={`px-2.5 py-1 text-xs font-mono font-medium rounded-md cursor-pointer transition-colors ${
                       trendRange === d
-                        ? 'bg-cyan-500 text-slate-950 font-semibold'
-                        : 'text-slate-400 hover:text-white'
+                        ? 'bg-sky-400 text-[#041d46] font-semibold'
+                        : 'text-sky-100/80 hover:text-white'
                     }`}
                   >
                     {d}D
@@ -818,26 +818,26 @@ export function OverviewModule({
         <div className="p-5 space-y-4">
           <div className="flex flex-wrap items-center justify-between gap-3">
             <div className="grid grid-cols-2 sm:grid-cols-4 gap-3 flex-1 min-w-[280px]">
-              <div className="bg-[#0a101d] border border-[#1f3152] rounded-lg px-3.5 py-2.5">
-                <div className="text-[11px] text-slate-400">Peak Risk</div>
-                <div className={`text-lg font-mono font-bold tabular-nums ${(trendData?.summary.peakRisk ?? 0) >= 80 ? 'text-rose-400' : (trendData?.summary.peakRisk ?? 0) >= 60 ? 'text-amber-400' : 'text-emerald-400'}`}>
-                  {trendData?.summary.peakRisk ?? 0}<span className="text-xs text-slate-500 font-normal">/100</span>
+              <div className="bg-[#072354] border border-[#1f55ad] rounded-lg px-3.5 py-2.5">
+                <div className="text-[11px] text-sky-200/80">Peak Risk</div>
+                <div className={`text-lg font-mono font-bold tabular-nums ${(trendData?.summary.peakRisk ?? 0) >= 80 ? 'text-rose-300' : (trendData?.summary.peakRisk ?? 0) >= 60 ? 'text-amber-300' : 'text-emerald-300'}`}>
+                  {trendData?.summary.peakRisk ?? 0}<span className="text-xs text-sky-200/60 font-normal">/100</span>
                 </div>
               </div>
-              <div className="bg-[#0a101d] border border-[#1f3152] rounded-lg px-3.5 py-2.5">
-                <div className="text-[11px] text-slate-400">Avg Risk</div>
+              <div className="bg-[#072354] border border-[#1f55ad] rounded-lg px-3.5 py-2.5">
+                <div className="text-[11px] text-sky-200/80">Avg Risk</div>
                 <div className="text-lg font-mono font-bold tabular-nums text-white">
-                  {trendData?.summary.avgRisk ?? 0}<span className="text-xs text-slate-500 font-normal">/100</span>
+                  {trendData?.summary.avgRisk ?? 0}<span className="text-xs text-sky-200/60 font-normal">/100</span>
                 </div>
               </div>
-              <div className="bg-[#0a101d] border border-[#1f3152] rounded-lg px-3.5 py-2.5">
-                <div className="text-[11px] text-slate-400">Total Anomalies</div>
+              <div className="bg-[#072354] border border-[#1f55ad] rounded-lg px-3.5 py-2.5">
+                <div className="text-[11px] text-sky-200/80">Total Anomalies</div>
                 <div className="text-lg font-mono font-bold tabular-nums text-amber-300">
                   {trendData?.summary.totalAnomalies ?? 0}
                 </div>
               </div>
-              <div className="bg-[#0a101d] border border-[#1f3152] rounded-lg px-3.5 py-2.5">
-                <div className="text-[11px] text-slate-400">Flagged Sessions</div>
+              <div className="bg-[#072354] border border-[#1f55ad] rounded-lg px-3.5 py-2.5">
+                <div className="text-[11px] text-sky-200/80">Flagged Sessions</div>
                 <div className="text-lg font-mono font-bold tabular-nums text-rose-300">
                   {trendData?.summary.totalFlaggedSessions ?? 0}
                 </div>
@@ -850,8 +850,8 @@ export function OverviewModule({
                 onClick={() => setShowRiskSeries((v) => !v)}
                 className={`px-2.5 py-1.5 rounded-md border font-medium cursor-pointer transition-colors ${
                   showRiskSeries
-                    ? 'bg-cyan-500/15 border-cyan-500/60 text-cyan-200'
-                    : 'bg-[#0a101d] border-[#243657] text-slate-500'
+                    ? 'bg-sky-400/20 border-sky-300/60 text-sky-100'
+                    : 'bg-[#072354] border-[#1f55ad] text-sky-200/50'
                 }`}
               >
                 Risk Score
@@ -861,8 +861,8 @@ export function OverviewModule({
                 onClick={() => setShowAnomaliesSeries((v) => !v)}
                 className={`px-2.5 py-1.5 rounded-md border font-medium cursor-pointer transition-colors ${
                   showAnomaliesSeries
-                    ? 'bg-amber-500/15 border-amber-500/60 text-amber-200'
-                    : 'bg-[#0a101d] border-[#243657] text-slate-500'
+                    ? 'bg-amber-400/20 border-amber-300/60 text-amber-100'
+                    : 'bg-[#072354] border-[#1f55ad] text-sky-200/50'
                 }`}
               >
                 Anomalies
@@ -872,8 +872,8 @@ export function OverviewModule({
                 onClick={() => setShowFlaggedSeries((v) => !v)}
                 className={`px-2.5 py-1.5 rounded-md border font-medium cursor-pointer transition-colors ${
                   showFlaggedSeries
-                    ? 'bg-rose-500/15 border-rose-500/60 text-rose-200'
-                    : 'bg-[#0a101d] border-[#243657] text-slate-500'
+                    ? 'bg-rose-400/20 border-rose-300/60 text-rose-100'
+                    : 'bg-[#072354] border-[#1f55ad] text-sky-200/50'
                 }`}
               >
                 Flagged Sessions
@@ -886,11 +886,11 @@ export function OverviewModule({
               <ComposedChart data={trendData?.points ?? []} margin={{ top: 10, right: 18, left: -12, bottom: 4 }}>
                 <defs>
                   <linearGradient id="riskTrendGrad" x1="0" y1="0" x2="0" y2="1">
-                    <stop offset="5%" stopColor="#06b6d4" stopOpacity={0.4} />
-                    <stop offset="95%" stopColor="#06b6d4" stopOpacity={0.02} />
+                    <stop offset="5%" stopColor="#38bdf8" stopOpacity={0.45} />
+                    <stop offset="95%" stopColor="#38bdf8" stopOpacity={0.03} />
                   </linearGradient>
                 </defs>
-                <CartesianGrid strokeDasharray="3 3" stroke="#1e2f4c" vertical={false} />
+                <CartesianGrid strokeDasharray="3 3" stroke="#1e4b96" vertical={false} />
                 <XAxis
                   dataKey="label"
                   stroke="#94a3b8"
@@ -988,12 +988,12 @@ export function OverviewModule({
                       <stop offset="95%" stopColor="#ef4444" stopOpacity={0.02} />
                     </linearGradient>
                   </defs>
-                  <CartesianGrid strokeDasharray="3 3" stroke="#1e2f4c" vertical={false} />
-                  <XAxis dataKey="hour" stroke="#94a3b8" fontSize={13} tickLine={false} axisLine={false} />
-                  <YAxis stroke="#94a3b8" fontSize={13} tickLine={false} axisLine={false} allowDecimals={false} />
+                  <CartesianGrid strokeDasharray="3 3" stroke="#1e4b96" vertical={false} />
+                  <XAxis dataKey="hour" stroke="#bfdbfe" fontSize={13} tickLine={false} axisLine={false} />
+                  <YAxis stroke="#bfdbfe" fontSize={13} tickLine={false} axisLine={false} allowDecimals={false} />
                   <Tooltip contentStyle={TooltipStyle()} />
-                  <Area type="monotone" dataKey="access" name="Privileged Actions" stroke="#06b6d4" strokeWidth={2.5} fill="url(#accessGrad)" />
-                  <Area type="monotone" dataKey="anomalies" name="Detected Anomalies" stroke="#ef4444" strokeWidth={2.5} fill="url(#anomGrad)" />
+                  <Area type="monotone" dataKey="access" name="Privileged Actions" stroke="#38bdf8" strokeWidth={2.5} fill="url(#accessGrad)" />
+                  <Area type="monotone" dataKey="anomalies" name="Detected Anomalies" stroke="#fb7185" strokeWidth={2.5} fill="url(#anomGrad)" />
                 </AreaChart>
               </ResponsiveContainer>
             )}
@@ -1007,15 +1007,15 @@ export function OverviewModule({
           />
           <div className="p-5 flex-1 min-h-[280px] flex items-center justify-center">
             {riskByTier.length === 0 ? (
-              <div className="text-sm text-slate-400 text-center">
+              <div className="text-sm text-sky-100/75 text-center">
                 No active infrastructure risk tiers to display yet.
               </div>
             ) : (
               <ResponsiveContainer width="100%" height={260}>
                 <BarChart data={riskByTier} layout="vertical" margin={{ top: 4, right: 20, left: 12, bottom: 4 }}>
-                  <CartesianGrid strokeDasharray="3 3" stroke="#1e2f4c" horizontal={false} />
-                  <XAxis type="number" domain={[0, 100]} stroke="#94a3b8" fontSize={13} tickLine={false} axisLine={false} />
-                  <YAxis dataKey="tier" type="category" stroke="#cbd5e1" fontSize={13} width={118} tickLine={false} axisLine={false} />
+                  <CartesianGrid strokeDasharray="3 3" stroke="#1e4b96" horizontal={false} />
+                  <XAxis type="number" domain={[0, 100]} stroke="#bfdbfe" fontSize={13} tickLine={false} axisLine={false} />
+                  <YAxis dataKey="tier" type="category" stroke="#e0f2fe" fontSize={13} width={118} tickLine={false} axisLine={false} />
                   <Tooltip contentStyle={TooltipStyle()} />
                   <Bar dataKey="score" name="Peak Risk Score" radius={[0, 6, 6, 0]} barSize={22}>
                     {riskByTier.map((entry) => (
@@ -1039,7 +1039,7 @@ export function OverviewModule({
               <button
                 type="button"
                 onClick={() => onNavigate('sessions')}
-                className="px-3.5 py-2 text-sm font-medium bg-[#16243d] hover:bg-[#1f3254] text-slate-100 border border-[#2b426a] rounded-lg inline-flex items-center gap-1.5 cursor-pointer whitespace-nowrap"
+                className="px-3.5 py-2 text-sm font-medium bg-[#0d357a] hover:bg-[#144599] text-white border border-[#2a67c9] rounded-lg inline-flex items-center gap-1.5 cursor-pointer whitespace-nowrap"
               >
                 Session Intelligence <ArrowUpRight size={15} />
               </button>
@@ -1047,12 +1047,12 @@ export function OverviewModule({
           />
           <div className="overflow-x-auto flex-1">
             {data.recentSessions.length === 0 ? (
-              <div className="px-6 py-12 text-center text-sm text-slate-400">
+              <div className="px-6 py-12 text-center text-sm text-sky-100/75">
                 No privileged sessions recorded yet. Launch a Jump Server proxy or JIT session to monitor it here.
               </div>
             ) : (
               <table className="w-full text-left text-sm">
-                <thead className="text-xs font-medium text-slate-400 border-b border-[#1c2a44] bg-[#0b1222]">
+                <thead className="text-xs font-medium text-sky-100 border-b border-[#1f55ad] bg-[#072354]">
                   <tr>
                     <th className="py-3.5 px-5">User</th>
                     <th className="py-3.5 px-4">Target Asset</th>
@@ -1062,11 +1062,11 @@ export function OverviewModule({
                     <th className="py-3.5 px-5 text-right">Actions</th>
                   </tr>
                 </thead>
-                <tbody className="divide-y divide-[#1a2740]">
+                <tbody className="divide-y divide-[#1a4994]">
                   {data.recentSessions.slice(0, 6).map((ses) => {
                     const active = ses.status === 'Live' || ses.status === 'Flagged';
                     return (
-                      <tr key={ses.id} className="hover:bg-[#131e33] transition-colors">
+                      <tr key={ses.id} className="hover:bg-[#10397d] transition-colors">
                         <td className="py-3.5 px-5">
                           <div className="font-medium text-white">{ses.user}</div>
                           <div className="text-xs text-slate-400 font-mono">{ses.ticketRef}</div>
@@ -1120,25 +1120,25 @@ export function OverviewModule({
               </button>
             }
           />
-          <div className="divide-y divide-[#1a2740] flex-1">
+          <div className="divide-y divide-[#1a4994] flex-1">
             {liveAlerts.length === 0 ? (
-              <div className="px-6 py-12 text-center text-sm text-slate-400">
+              <div className="px-6 py-12 text-center text-sm text-sky-100/75">
                 No active high-risk alerts. All monitored systems are clear.
               </div>
             ) : (
               liveAlerts.map((alert) => {
                 const color =
                   alert.severity === 'CRITICAL'
-                    ? 'text-rose-400'
+                    ? 'text-rose-300'
                     : alert.severity === 'HIGH'
-                    ? 'text-orange-400'
-                    : 'text-amber-400';
+                    ? 'text-orange-300'
+                    : 'text-amber-300';
                 return (
                   <button
                     key={alert.id}
                     type="button"
                     onClick={() => onNavigate(alert.target)}
-                    className="w-full text-left px-5 py-4 hover:bg-[#131e33] transition-colors cursor-pointer"
+                    className="w-full text-left px-5 py-4 hover:bg-[#10397d] transition-colors cursor-pointer"
                   >
                     <div className={`text-sm font-semibold flex items-center gap-2 ${color}`}>
                       <AlertTriangle size={15} className="shrink-0" />
@@ -1166,7 +1166,7 @@ export function OverviewModule({
             <select
               value={chosenVaultId}
               onChange={(e) => setSelectedVaultId(e.target.value)}
-              className="w-full px-3.5 py-2.5 bg-[#0a101d] border border-[#243657] rounded-lg text-white font-mono"
+              className="w-full px-3.5 py-2.5 bg-[#072354] border border-[#2660bd] rounded-lg text-white font-mono"
             >
               {vaultItems.map((v) => (
                 <option key={v.id} value={v.id}>
@@ -1176,28 +1176,28 @@ export function OverviewModule({
             </select>
           </label>
           {chosenVault && (
-            <div className="bg-[#0a101d] border border-[#1f3152] rounded-lg p-3.5 space-y-2 text-xs">
+            <div className="bg-[#072354] border border-[#1f55ad] rounded-lg p-3.5 space-y-2 text-xs">
               <div className="flex justify-between">
-                <span className="text-slate-400">Vault Reference</span>
-                <span className="font-mono text-cyan-300">{chosenVault.secretRef}</span>
+                <span className="text-sky-200/80">Vault Reference</span>
+                <span className="font-mono text-sky-300">{chosenVault.secretRef}</span>
               </div>
               <div className="flex justify-between">
-                <span className="text-slate-400">Masked Value</span>
-                <span className="font-mono text-emerald-400 inline-flex items-center gap-1">
+                <span className="text-sky-200/80">Masked Value</span>
+                <span className="font-mono text-emerald-300 inline-flex items-center gap-1">
                   <Lock size={12} /> ••••••••••••
                 </span>
               </div>
               <div className="flex justify-between">
-                <span className="text-slate-400">Exclusive Lock</span>
-                <span className="font-mono text-slate-200">
+                <span className="text-sky-200/80">Exclusive Lock</span>
+                <span className="font-mono text-white">
                   {chosenVault.checkedOutBy ? `${chosenVault.checkedOutBy} (${chosenVault.checkoutExpires})` : 'Unlocked'}
                 </span>
               </div>
             </div>
           )}
           {lockedByOther && chosenVault && (
-            <div className="bg-amber-950/50 border border-amber-700/60 text-amber-200 rounded-lg px-3.5 py-2.5 text-xs flex items-center gap-2">
-              <AlertTriangle size={14} className="shrink-0 text-amber-400" />
+            <div className="bg-amber-950/60 border border-amber-500/70 text-amber-100 rounded-lg px-3.5 py-2.5 text-xs flex items-center gap-2">
+              <AlertTriangle size={14} className="shrink-0 text-amber-300" />
               <span>
                 Checkout prevented: exclusively locked by <strong className="font-mono">{chosenVault.checkedOutBy}</strong>. Select another credential or wait until the lease expires.
               </span>
@@ -1207,7 +1207,7 @@ export function OverviewModule({
             <button
               type="button"
               onClick={() => setVaultQuickOpen(false)}
-              className="px-4 py-2 text-sm text-slate-300 border border-[#243657] rounded-lg cursor-pointer"
+              className="px-4 py-2 text-sm text-sky-100 border border-[#2660bd] rounded-lg cursor-pointer"
             >
               Cancel
             </button>
@@ -1215,7 +1215,7 @@ export function OverviewModule({
               type="button"
               disabled={!chosenVault || lockedByOther || busyAction === 'checkout'}
               onClick={() => void handleInstantCheckout()}
-              className="px-4 py-2 text-sm font-semibold bg-cyan-500 hover:bg-cyan-400 disabled:opacity-40 text-slate-950 rounded-lg cursor-pointer"
+              className="px-4 py-2 text-sm font-semibold bg-sky-400 hover:bg-sky-300 disabled:opacity-40 text-[#041d46] rounded-lg cursor-pointer"
             >
               {busyAction === 'checkout'
                 ? 'Processing...'
@@ -1236,7 +1236,7 @@ export function OverviewModule({
         subtitle="Removes all sample users, assets, credentials, requests, sessions, alerts, and vendors."
         onClose={() => setConfirmClearOpen(false)}
       >
-        <div className="space-y-4 text-sm text-slate-300 leading-relaxed">
+        <div className="space-y-4 text-sm text-sky-100 leading-relaxed">
           <p>
             This clears the current dataset so you can start with a clean banking environment. Your tamper-evident SHA-256 audit ledger is preserved, and you can reload the sample dataset at any time.
           </p>
@@ -1244,7 +1244,7 @@ export function OverviewModule({
             <button
               type="button"
               onClick={() => setConfirmClearOpen(false)}
-              className="px-4 py-2 text-sm text-slate-300 border border-[#243657] rounded-lg hover:text-white cursor-pointer"
+              className="px-4 py-2 text-sm text-sky-100 border border-[#2660bd] rounded-lg hover:text-white cursor-pointer"
             >
               Cancel
             </button>

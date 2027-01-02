@@ -28,6 +28,7 @@ import { BreakGlassModal } from './components/BreakGlassModal';
 import { LoginScreen } from './components/LoginScreen';
 import type { AuthSession } from './components/LoginScreen';
 import { MfaStepUpModal } from './components/MfaStepUpModal';
+import { AccountSecurityModal } from './components/AccountSecurityModal';
 import { canPerform, getOperatorRoles, OPERATOR_SUMMARIES, permissionDeniedReason, syncRbacUsers } from './rbac';
 import {
   clearLocalBackup,
@@ -160,6 +161,7 @@ export default function App() {
   const [operator, setOperator] = useState(OPERATOR_PRESETS[0].subject);
   const [openJitModalSignal, setOpenJitModalSignal] = useState(false);
   const [breakGlassOpen, setBreakGlassOpen] = useState(false);
+  const [securityModalOpen, setSecurityModalOpen] = useState(false);
   const [replaySessionId, setReplaySessionId] = useState<string | null>(null);
   const [openPdfSignal, setOpenPdfSignal] = useState(false);
   const [paletteOpen, setPaletteOpen] = useState(false);
@@ -564,19 +566,19 @@ export default function App() {
 
   const sidebarContent = (
     <div className="flex flex-col h-full">
-      <div className="px-5 h-[72px] border-b border-[#1c2a44] flex items-center justify-between gap-3 shrink-0">
+      <div className="px-5 h-[72px] border-b border-[#1d4c98]/85 flex items-center justify-between gap-3 shrink-0">
         <div className="flex items-center gap-3 min-w-0">
-          <div className="w-9 h-9 rounded-lg bg-blue-600 flex items-center justify-center shrink-0">
+          <div className="w-9 h-9 rounded-lg bg-gradient-to-br from-[#0052CC] to-[#0073FF] border border-sky-300/60 shadow-md shadow-blue-950/50 flex items-center justify-center shrink-0">
             <Shield size={20} className="text-white" />
           </div>
           <span className="font-bold text-lg tracking-tight text-white whitespace-nowrap truncate">
-            Bank PAM
+            Bank <span className="text-sky-300">PAM</span>
           </span>
         </div>
         <button
           type="button"
           onClick={() => setMobileMenuOpen(false)}
-          className="lg:hidden text-slate-400 hover:text-white p-1.5"
+          className="lg:hidden text-sky-200 hover:text-white p-1.5"
           aria-label="Close navigation"
         >
           <X size={20} />
@@ -594,16 +596,16 @@ export default function App() {
               onClick={() => handleNavigate(item.id)}
               className={`w-full flex items-center justify-between gap-3 px-3.5 py-3 rounded-lg text-[15px] transition-colors cursor-pointer whitespace-nowrap ${
                 isActive
-                  ? 'bg-[#1c2d4d] text-white font-semibold'
-                  : 'text-slate-300 hover:text-white hover:bg-[#131e33] font-medium'
+                  ? 'bg-[#144699] text-white font-semibold border border-sky-300/35 shadow-sm'
+                  : 'text-sky-100/85 hover:text-white hover:bg-[#0e3980] font-medium border border-transparent'
               }`}
             >
               <span className="flex items-center gap-3 truncate">
-                <Icon size={18} className={isActive ? 'text-cyan-400 shrink-0' : 'text-slate-400 shrink-0'} />
+                <Icon size={18} className={isActive ? 'text-sky-300 shrink-0' : 'text-sky-200/75 shrink-0'} />
                 <span className="truncate">{item.label}</span>
               </span>
               {item.id === 'jit' && pendingCount > 0 && (
-                <span className="font-mono text-xs font-semibold tabular-nums text-amber-300">
+                <span className="font-mono text-xs font-semibold tabular-nums text-yellow-300">
                   {pendingCount}
                 </span>
               )}
@@ -612,11 +614,11 @@ export default function App() {
         })}
       </nav>
 
-      <div className="px-5 py-4 border-t border-[#1c2a44] shrink-0 space-y-1">
+      <div className="px-5 py-4 border-t border-[#1d4c98]/85 shrink-0 space-y-1 bg-[#06204f]/60">
         <div className="text-sm font-mono font-medium text-white truncate" title={operator}>
           {operator}
         </div>
-        <div className="text-xs text-slate-400 truncate" title={OPERATOR_SUMMARIES[operator]}>
+        <div className="text-xs text-sky-200/80 truncate" title={OPERATOR_SUMMARIES[operator]}>
           {getOperatorRoles(operator).join(' · ')}
         </div>
       </div>
@@ -625,9 +627,9 @@ export default function App() {
 
   if (authChecking) {
     return (
-      <div className="min-h-screen bg-[#070b14] text-slate-200 flex items-center justify-center p-4">
-        <div className="flex items-center gap-3 text-sm font-mono">
-          <Shield size={20} className="text-cyan-400 animate-pulse" />
+      <div className="min-h-screen pam-blue-shell text-sky-100 flex items-center justify-center p-4">
+        <div className="flex items-center gap-3 text-base font-mono">
+          <Shield size={22} className="text-sky-300 animate-pulse" />
           Validating operator session...
         </div>
       </div>
@@ -648,17 +650,17 @@ export default function App() {
   }
 
   return (
-    <div className="min-h-screen bg-[#090e1a] text-slate-100 flex">
+    <div className="min-h-screen pam-blue-shell text-slate-100 flex">
       {/* Desktop Sidebar */}
-      <aside className="hidden lg:block w-[264px] shrink-0 bg-[#0b1120] border-r border-[#1c2a44] sticky top-0 h-screen no-print">
+      <aside className="hidden lg:block w-[264px] shrink-0 bg-[#072456]/95 border-r border-[#1f55ad]/70 sticky top-0 h-screen no-print">
         {sidebarContent}
       </aside>
 
       {/* Mobile Drawer */}
       {mobileMenuOpen && (
         <div className="fixed inset-0 z-50 lg:hidden flex no-print">
-          <div className="fixed inset-0 bg-black/70" onClick={() => setMobileMenuOpen(false)} />
-          <aside className="relative w-[280px] max-w-[85vw] bg-[#0b1120] border-r border-[#243657] h-full">
+          <div className="fixed inset-0 bg-[#02122e]/75" onClick={() => setMobileMenuOpen(false)} />
+          <aside className="relative w-[280px] max-w-[85vw] bg-[#072456] border-r border-[#245db5] h-full">
             {sidebarContent}
           </aside>
         </div>
@@ -666,12 +668,12 @@ export default function App() {
 
       {/* Main Content Area */}
       <div className="flex-1 flex flex-col min-w-0">
-        <header className="sticky top-0 z-30 h-[72px] bg-[#090e1a]/95 backdrop-blur border-b border-[#1c2a44] px-5 lg:px-8 flex items-center justify-between gap-4 no-print">
+        <header className="sticky top-0 z-30 h-[72px] bg-[#07265c]/90 backdrop-blur-md border-b border-[#1f55ad]/70 px-5 lg:px-8 flex items-center justify-between gap-4 no-print">
           <div className="flex items-center gap-3 min-w-0">
             <button
               type="button"
               onClick={() => setMobileMenuOpen(true)}
-              className="lg:hidden p-2 rounded-lg bg-[#111a2d] border border-[#22324f] text-slate-200"
+              className="lg:hidden p-2 rounded-lg bg-[#0d3475] border border-[#245db5] text-white"
               aria-label="Open navigation"
             >
               <Menu size={19} />
@@ -686,11 +688,11 @@ export default function App() {
               type="button"
               onClick={() => setPaletteOpen(true)}
               title="Open global search (Cmd+K / Ctrl+K)"
-              className="px-3 py-2 text-sm bg-[#0f1625] hover:bg-[#17233b] border border-[#22324f] rounded-lg text-slate-200 inline-flex items-center gap-2 cursor-pointer whitespace-nowrap"
+              className="px-3 py-2 text-sm bg-[#0b3173] hover:bg-[#12408f] border border-[#2660bd] rounded-lg text-sky-100 inline-flex items-center gap-2 cursor-pointer whitespace-nowrap"
             >
-              <Search size={15} className="text-slate-400" />
-              <span className="hidden xl:inline text-slate-300">Search</span>
-              <kbd className="hidden sm:inline font-mono text-xs text-slate-400 border border-[#2a3f63] rounded px-1.5 py-0.5">⌘K</kbd>
+              <Search size={15} className="text-sky-300" />
+              <span className="hidden xl:inline text-sky-100">Search</span>
+              <kbd className="hidden sm:inline font-mono text-xs text-sky-200 border border-[#3270d1] rounded px-1.5 py-0.5">⌘K</kbd>
             </button>
 
             <AlertCenter
@@ -710,19 +712,29 @@ export default function App() {
               title="Remaining session idle time before auto-lock"
               className={`hidden sm:inline-flex items-center gap-1.5 px-3 py-2 text-sm font-mono tabular-nums rounded-lg border ${
                 idleRemainingSec <= 60
-                  ? 'bg-amber-950/60 border-amber-700 text-amber-200'
-                  : 'bg-[#0f1625] border-[#22324f] text-slate-200'
+                  ? 'bg-amber-950/70 border-amber-500 text-amber-100'
+                  : 'bg-[#0b3173] border-[#2660bd] text-white'
               }`}
             >
-              <Clock size={14} className={idleRemainingSec <= 60 ? 'text-amber-400' : 'text-slate-400'} />
+              <Clock size={14} className={idleRemainingSec <= 60 ? 'text-amber-300' : 'text-sky-300'} />
               {formatTimer(idleRemainingSec)}
             </div>
 
             <button
               type="button"
+              onClick={() => setSecurityModalOpen(true)}
+              title="Account security, TOTP MFA enrollment, and production readiness"
+              className="px-3 py-2 text-sm font-medium bg-[#0b3173] hover:bg-[#12408f] border border-[#2660bd] text-sky-100 hover:text-white rounded-lg inline-flex items-center gap-2 cursor-pointer whitespace-nowrap"
+            >
+              <Shield size={15} />
+              <span className="hidden lg:inline">Security</span>
+            </button>
+
+            <button
+              type="button"
               onClick={() => void handleSignOut(null)}
               title="Sign out or switch operator"
-              className="px-3 py-2 text-sm font-medium bg-[#0f1625] hover:bg-[#1a2842] border border-[#22324f] text-slate-200 hover:text-white rounded-lg inline-flex items-center gap-2 cursor-pointer whitespace-nowrap"
+              className="px-3 py-2 text-sm font-medium bg-[#0b3173] hover:bg-[#12408f] border border-[#2660bd] text-sky-100 hover:text-white rounded-lg inline-flex items-center gap-2 cursor-pointer whitespace-nowrap"
             >
               <LogOut size={15} />
               <span className="hidden lg:inline">Sign Out</span>
@@ -736,7 +748,7 @@ export default function App() {
                 handleNavigate('jit');
                 setOpenJitModalSignal(true);
               }}
-              className="px-4 py-2 text-sm font-semibold bg-blue-600 hover:bg-blue-500 disabled:opacity-40 disabled:cursor-not-allowed text-white rounded-lg inline-flex items-center gap-1.5 whitespace-nowrap shrink-0 cursor-pointer"
+              className="px-4 py-2 text-sm font-semibold bg-sky-500 hover:bg-sky-400 disabled:opacity-40 disabled:cursor-not-allowed text-[#041d46] rounded-lg inline-flex items-center gap-1.5 whitespace-nowrap shrink-0 cursor-pointer shadow-sm"
             >
               <Plus size={16} /> New Request
             </button>
@@ -1074,6 +1086,13 @@ export default function App() {
         }}
       />
 
+      <AccountSecurityModal
+        open={securityModalOpen}
+        operator={operator}
+        onClose={() => setSecurityModalOpen(false)}
+        onNotify={notify}
+      />
+
       <ToastBanner
         message={toast?.message ?? null}
         tone={toast?.tone}
@@ -1085,9 +1104,9 @@ export default function App() {
 
 function DrawerRow({ label, value, mono = false }: { label: string; value: string | number; mono?: boolean }) {
   return (
-    <div className="flex items-start justify-between gap-4 py-2.5 border-b border-[#1c2a44]">
-      <span className="text-slate-400 shrink-0">{label}</span>
-      <span className={`text-slate-100 text-right break-all ${mono ? 'font-mono' : ''}`}>{value}</span>
+    <div className="flex items-start justify-between gap-4 py-2.5 border-b border-[#1d4c98]/80">
+      <span className="text-sky-200/80 shrink-0">{label}</span>
+      <span className={`text-white text-right break-all ${mono ? 'font-mono' : ''}`}>{value}</span>
     </div>
   );
 }

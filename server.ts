@@ -1,9 +1,54 @@
+import http from 'node:http';
 import express from 'express';
 import type { Request, Response } from 'express';
 import crypto from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
+import {
+  buildOtpauthUri,
+  checkLoginLockout,
+  clearLoginFailures,
+  generateStrongCredentialMaterial,
+  generateTotpSecret,
+  getLockedAccounts,
+  hashPasswordScrypt,
+  isVaultMasterKeyConfigured,
+  issueProxyTicket,
+  issueWebAuthnChallenge,
+  pushSecretToHashiCorpVault,
+  recordLoginFailure,
+  sealSecretEnvelope,
+  unsealSecretEnvelope,
+  validatePasswordStrength,
+  verifyPasswordScrypt,
+  verifyTotpCode,
+  verifyWebAuthnAssertionSignature,
+  type VaultEnvelope,
+  type WebAuthnCredentialRecord,
+} from './server-security.ts';
+import {
+  appendWormAudit,
+  appendWormRecordingEvent,
+  flushDurableSaveSync,
+  getPersistenceStatus,
+  initDatabaseLayer,
+  loadDurableState,
+  loadDurableStateFromPg,
+  recordRevokedTokenPersistent,
+  scheduleDurableSave,
+  verifyWormAuditDisk,
+} from './server-storage.ts';
+import {
+  attachSshProxyWebSocket,
+  enqueueSiemEvent,
+  flushSiemQueue,
+  getActiveProxyCount,
+  getSiemDeliveryStatus,
+  tcpProbeHost,
+  terminateLiveProxySession,
+  verifyItsmTicket,
+} from './server-integrations.ts';
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
@@ -454,12 +499,40 @@ const initialUsers: PamUser[] = [
   { id: 'usr-9', username: 'vnd.temenos01', fullName: 'Marco Rossi (Temenos)', email: 'm.rossi@temenos-support.example', department: 'External Vendor', branch: 'Remote Vendor Zone', roles: ['Vendor Administrator'], source: 'Vendor IdP', mfaMethod: 'TOTP', status: 'Temporary', riskScore: 54, lastLogin: '2h ago', createdAt: '2026-12-12', recertified: true },
   { id: 'usr-10', username: 'breakglass.01', fullName: 'Emergency Break-Glass 01', email: 'bg01@pam.bank.local', department: 'PAM Governance', branch: 'Sealed Vault Safe', roles: ['PAM Super Administrator'], source: 'Local Break-Glass', mfaMethod: 'FIDO2 + TOTP', status: 'Disabled', riskScore: 18, lastLogin: '184d ago', createdAt: '2024-01-01', recertified: true },
 ];
-const BOOTSTRAP_ADMIN_PASSWORD = (process.env.BOOTSTRAP_ADMIN_PASSWORD || 'BankPam#2027').trim();
-const PASSWORD_SALT = crypto.randomBytes(16).toString('hex');
-function hashUserPassphrase(passphrase: string): string {
-  return sha256(`${PASSWORD_SALT}|${passphrase}`);
-}
+const ENV_BOOTSTRAP_ADMIN_PASSWORD = isSecretConfigured('BOOTSTRAP_ADMIN_PASSWORD')
+  ? (process.env.BOOTSTRAP_ADMIN_PASSWORD as string).trim()
+  : '';
+type TotpRecord = {
+  secret: string;
+  enabled: boolean;
+  lastUsedStep?: number;
+  enrolledAt: string;
+};
 const userPasswordHashes = new Map<string, string>();
+const userTotpSecrets = new Map<string, TotpRecord>();
+const userWebAuthnCreds = new Map<string, WebAuthnCredentialRecord[]>();
+const vaultEnvelopes = new Map<string, VaultEnvelope>();
+const userMustChangePassword = new Set<string>();
+
+function hashUserPassphrase(passphrase: string): string {
+  return hashPasswordScrypt(passphrase);
+}
+
+function verifyUserPassphrase(username: string, passphrase: string): boolean {
+  const key = username.toLowerCase();
+  if (key === 'admin' && ENV_BOOTSTRAP_ADMIN_PASSWORD) {
+    const a = Buffer.from(passphrase);
+    const b = Buffer.from(ENV_BOOTSTRAP_ADMIN_PASSWORD);
+    return a.length === b.length && crypto.timingSafeEqual(a, b);
+  }
+  const stored = userPasswordHashes.get(key);
+  if (!stored) return false;
+  return verifyPasswordScrypt(passphrase, stored);
+}
+
+function isBootstrapClaimed(): boolean {
+  return Boolean(ENV_BOOTSTRAP_ADMIN_PASSWORD || userPasswordHashes.has('admin'));
+}
 
 const BOOTSTRAP_ADMIN_USER: PamUser = {
   id: 'usr-admin',
@@ -488,8 +561,8 @@ function ensureBootstrapAdmin() {
       existing.roles = ['PAM Super Administrator', ...existing.roles];
     }
   }
-  if (!userPasswordHashes.has('admin')) {
-    userPasswordHashes.set('admin', hashUserPassphrase(BOOTSTRAP_ADMIN_PASSWORD));
+  if (ENV_BOOTSTRAP_ADMIN_PASSWORD && !userPasswordHashes.has('admin')) {
+    userPasswordHashes.set('admin', hashUserPassphrase(ENV_BOOTSTRAP_ADMIN_PASSWORD));
   }
 }
 ensureBootstrapAdmin();
@@ -924,12 +997,13 @@ const infraConnectors: InfraConnector[] = initialInfraConnectors.map((c) => ({ .
 
 // Tamper-evident SHA-256 hash-chained audit ledger
 const auditLog: AuditEvent[] = [];
+let skipWormDiskWrite = false;
 function appendAudit(actor: string, eventType: string, resourceType: string, resourceId: string, framework: string, summary: string) {
   const previousHash = auditLog.length > 0 ? auditLog[auditLog.length - 1].eventHash : '0'.repeat(64);
   const createdAt = nowIso();
   const payload = `${previousHash}|${actor}|${eventType}|${resourceType}|${resourceId}|${summary}|${createdAt}`;
   const eventHash = sha256(payload);
-  auditLog.push({
+  const record: AuditEvent = {
     id: auditLog.length + 1,
     eventId: crypto.randomUUID(),
     actor,
@@ -941,11 +1015,32 @@ function appendAudit(actor: string, eventType: string, resourceType: string, res
     previousHash,
     eventHash,
     createdAt,
-  });
+  };
+  auditLog.push(record);
+  if (!skipWormDiskWrite) {
+    try {
+      appendWormAudit(record);
+    } catch {
+      // keep request alive if disk quota hit
+    }
+    enqueueSiemEvent({
+      eventId: record.eventId,
+      eventType: record.eventType,
+      actor: record.actor,
+      resourceType: record.resourceType,
+      resourceId: record.resourceId,
+      framework: record.framework,
+      summary: record.summary,
+      eventHash: record.eventHash,
+      createdAt: record.createdAt,
+    });
+  }
 }
 
-// Seed ONLY genesis hash event on clean startup
+// Seed ONLY genesis hash event on clean startup (skipped if restored from durable state)
+skipWormDiskWrite = true;
 appendAudit('system', 'CHAIN_GENESIS', 'AUDIT_LEDGER', 'ledger-init', 'ISO 27001 / NBE', 'Clean Bank PAM instance initialized with single bootstrap admin account (admin). Create additional users via RBAC.');
+skipWormDiskWrite = false;
 const initialAuditLog: AuditEvent[] = auditLog.map((a) => ({ ...a }));
 
 function computeNextRunAt(
@@ -1195,8 +1290,150 @@ function requirePermission(req: Request, res: Response, perm: PermissionKey, fal
 
 let stateRevision = 0;
 
+function serializeDurableSnapshot() {
+  return {
+    version: 3,
+    revision: stateRevision,
+    updatedAt: nowIso(),
+    assets: Array.from(assets.values()),
+    users: Array.from(users.values()),
+    vaultItems: Array.from(vaultItems.values()),
+    accessRequests: Array.from(accessRequests.values()),
+    sessions: Array.from(sessions.values()),
+    riskBehaviors: Array.from(riskBehaviors.values()),
+    vendors: Array.from(vendors.values()),
+    networkChanges,
+    containmentLog,
+    auditLog,
+    databaseActivities,
+    recurringSchedules: Array.from(recurringSchedules.values()),
+    infraConnectors,
+    gatewayNodes,
+    // Security state persisted server-side ONLY (never returned in /api/v1/state/export)
+    _serverSecurity: {
+      userPasswordHashes: Array.from(userPasswordHashes.entries()),
+      userTotpSecrets: Array.from(userTotpSecrets.entries()),
+      userWebAuthnCreds: Array.from(userWebAuthnCreds.entries()),
+      userMustChangePassword: Array.from(userMustChangePassword.values()),
+      vaultEnvelopes: Array.from(vaultEnvelopes.entries()),
+      revokedTokenIds: Array.from(revokedTokenIds.values()).slice(-500),
+    },
+  };
+}
+
+function hydrateDurableSnapshot(snap: Record<string, unknown> | null): boolean {
+  if (!snap || typeof snap !== 'object') return false;
+  const rev = Number(snap.revision ?? 0);
+  if (Array.isArray(snap.assets)) {
+    assets.clear();
+    (snap.assets as Asset[]).forEach((a) => { if (a?.id) assets.set(a.id, a); });
+  }
+  if (Array.isArray(snap.users) && snap.users.length > 0) {
+    users.clear();
+    (snap.users as PamUser[]).forEach((u) => { if (u?.id) users.set(u.id, u); });
+  }
+  if (Array.isArray(snap.vaultItems)) {
+    vaultItems.clear();
+    (snap.vaultItems as VaultItem[]).forEach((v) => { if (v?.id) vaultItems.set(v.id, v); });
+  }
+  if (Array.isArray(snap.accessRequests)) {
+    accessRequests.clear();
+    (snap.accessRequests as RequestRecord[]).forEach((r) => { if (r?.id) accessRequests.set(r.id, r); });
+  }
+  if (Array.isArray(snap.sessions)) {
+    sessions.clear();
+    (snap.sessions as RecordedSession[]).forEach((s) => { if (s?.id) sessions.set(s.id, s); });
+  }
+  if (Array.isArray(snap.riskBehaviors)) {
+    riskBehaviors.clear();
+    (snap.riskBehaviors as RiskBehaviorRecord[]).forEach((b) => { if (b?.id) riskBehaviors.set(b.id, b); });
+  }
+  if (Array.isArray(snap.vendors)) {
+    vendors.clear();
+    (snap.vendors as VendorAccess[]).forEach((v) => { if (v?.id) vendors.set(v.id, v); });
+  }
+  if (Array.isArray(snap.networkChanges)) {
+    networkChanges.length = 0;
+    networkChanges.push(...(snap.networkChanges as NetworkChange[]));
+  }
+  if (Array.isArray(snap.containmentLog)) {
+    containmentLog.length = 0;
+    containmentLog.push(...(snap.containmentLog as ContainmentAction[]));
+  }
+  if (Array.isArray(snap.databaseActivities)) {
+    databaseActivities.length = 0;
+    databaseActivities.push(...(snap.databaseActivities as DatabaseActivity[]));
+  }
+  if (Array.isArray(snap.auditLog) && snap.auditLog.length > 0) {
+    auditLog.length = 0;
+    auditLog.push(...(snap.auditLog as AuditEvent[]));
+  }
+  if (Array.isArray(snap.recurringSchedules)) {
+    recurringSchedules.clear();
+    (snap.recurringSchedules as RecurringSchedule[]).forEach((s) => { if (s?.id) recurringSchedules.set(s.id, s); });
+  }
+  if (Array.isArray(snap.infraConnectors) && snap.infraConnectors.length > 0) {
+    infraConnectors.length = 0;
+    infraConnectors.push(...(snap.infraConnectors as InfraConnector[]));
+  }
+  if (Array.isArray(snap.gatewayNodes) && snap.gatewayNodes.length > 0) {
+    gatewayNodes.length = 0;
+    gatewayNodes.push(...(snap.gatewayNodes as GatewayNode[]));
+  }
+  const sec = snap._serverSecurity as Record<string, unknown> | undefined;
+  if (sec && typeof sec === 'object') {
+    if (Array.isArray(sec.userPasswordHashes)) {
+      userPasswordHashes.clear();
+      for (const pair of sec.userPasswordHashes as Array<[string, string]>) {
+        if (Array.isArray(pair) && typeof pair[0] === 'string' && typeof pair[1] === 'string') {
+          userPasswordHashes.set(pair[0], pair[1]);
+        }
+      }
+    }
+    if (Array.isArray(sec.userTotpSecrets)) {
+      userTotpSecrets.clear();
+      for (const pair of sec.userTotpSecrets as Array<[string, TotpRecord]>) {
+        if (Array.isArray(pair) && typeof pair[0] === 'string' && pair[1]?.secret) {
+          userTotpSecrets.set(pair[0], pair[1]);
+        }
+      }
+    }
+    if (Array.isArray(sec.userWebAuthnCreds)) {
+      userWebAuthnCreds.clear();
+      for (const pair of sec.userWebAuthnCreds as Array<[string, WebAuthnCredentialRecord[]]>) {
+        if (Array.isArray(pair) && typeof pair[0] === 'string' && Array.isArray(pair[1])) {
+          userWebAuthnCreds.set(pair[0], pair[1]);
+        }
+      }
+    }
+    if (Array.isArray(sec.userMustChangePassword)) {
+      userMustChangePassword.clear();
+      for (const u of sec.userMustChangePassword as string[]) {
+        if (typeof u === 'string') userMustChangePassword.add(u);
+      }
+    }
+    if (Array.isArray(sec.vaultEnvelopes)) {
+      vaultEnvelopes.clear();
+      for (const pair of sec.vaultEnvelopes as Array<[string, VaultEnvelope]>) {
+        if (Array.isArray(pair) && typeof pair[0] === 'string' && pair[1]?.ciphertext) {
+          vaultEnvelopes.set(pair[0], pair[1]);
+        }
+      }
+    }
+    if (Array.isArray(sec.revokedTokenIds)) {
+      for (const id of sec.revokedTokenIds as string[]) {
+        if (typeof id === 'string') revokedTokenIds.add(id);
+      }
+    }
+  }
+  ensureBootstrapAdmin();
+  stateRevision = Number.isFinite(rev) && rev > 0 ? rev : stateRevision;
+  return true;
+}
+
 function bumpRevision() {
   stateRevision += 1;
+  scheduleDurableSave(stateRevision, serializeDurableSnapshot());
 }
 
 function expireStaleRequests() {
@@ -1286,46 +1523,186 @@ function verifyAuthToken(token: string): TokenPayload | null {
   }
 }
 
+function getClientIp(req: Request): string {
+  const fwd = req.header('x-forwarded-for');
+  if (typeof fwd === 'string' && fwd.trim()) return fwd.split(',')[0].trim();
+  return req.socket?.remoteAddress || 'unknown';
+}
+
+app.get('/api/v1/auth/status', (_req: Request, res: Response) => {
+  const adminTotp = userTotpSecrets.get('admin');
+  res.json({
+    bootstrapClaimed: isBootstrapClaimed(),
+    envBootstrapOverride: Boolean(ENV_BOOTSTRAP_ADMIN_PASSWORD),
+    mfaRequired: runtimeConfig.security.mfaRequired,
+    adminTotpEnabled: Boolean(adminTotp?.enabled),
+    adminWebAuthnCount: (userWebAuthnCreds.get('admin') ?? []).length,
+    ssoConfigured: Boolean(runtimeConfig.keycloak.clientSecretConfigured),
+    persistence: getPersistenceStatus(),
+  });
+});
+
+app.post('/api/v1/auth/bootstrap-setup', (req: Request, res: Response) => {
+  if (isBootstrapClaimed()) {
+    res.status(409).json({ error: 'Bootstrap administrator is already configured. Sign in normally.' });
+    return;
+  }
+  const body = req.body ?? {};
+  const passphrase = typeof body.passphrase === 'string' ? body.passphrase : '';
+  const enrollTotp = body.enrollTotp !== false;
+  const strengthErr = validatePasswordStrength(passphrase);
+  if (strengthErr) {
+    res.status(400).json({ error: strengthErr });
+    return;
+  }
+  ensureBootstrapAdmin();
+  userPasswordHashes.set('admin', hashUserPassphrase(passphrase));
+  userMustChangePassword.delete('admin');
+
+  let totpSetup: { secret: string; otpauthUri: string; issuer: string } | null = null;
+  if (enrollTotp) {
+    const secret = generateTotpSecret();
+    userTotpSecrets.set('admin', { secret, enabled: false, enrolledAt: nowIso() });
+    totpSetup = {
+      secret,
+      issuer: 'BankPAM',
+      otpauthUri: buildOtpauthUri('BankPAM', 'admin@pam.bank.local', secret),
+    };
+  }
+  bumpRevision();
+  appendAudit('admin', 'BOOTSTRAP_ADMIN_CLAIMED', 'AUTH_POLICY', 'admin', 'ISO 27001 / NBE', 'First-run bootstrap administrator passphrase claimed using salted scrypt hash.');
+  res.status(201).json({
+    claimed: true,
+    username: 'admin',
+    totpSetup,
+    message: 'Bootstrap admin password saved securely. Confirm TOTP or sign in now.',
+  });
+});
+
+app.post('/api/v1/auth/webauthn/challenge', (req: Request, res: Response) => {
+  const username = typeof req.body?.username === 'string' ? req.body.username.trim().toLowerCase() : '';
+  const purpose = req.body?.purpose === 'register' ? 'register' : 'login';
+  if (!username) {
+    res.status(400).json({ error: 'Username is required to issue a WebAuthn challenge.' });
+    return;
+  }
+  const creds = userWebAuthnCreds.get(username) ?? [];
+  const issued = issueWebAuthnChallenge(username, purpose);
+  res.json({
+    ...issued,
+    rpId: req.hostname,
+    allowCredentials: creds.map((c) => ({ id: c.credentialId, type: 'public-key' })),
+    enrolledCount: creds.length,
+  });
+});
+
 app.post('/api/v1/auth/login', (req: Request, res: Response) => {
   const body = req.body ?? {};
   const username = typeof body.username === 'string' ? body.username.trim().toLowerCase() : '';
   const passphrase = typeof body.passphrase === 'string' ? body.passphrase : '';
   const mfaMethod = body.mfaMethod === 'WebAuthn' ? 'WebAuthn' : 'TOTP';
   const mfaCode = typeof body.mfaCode === 'string' ? body.mfaCode.trim() : '';
+  const clientIp = getClientIp(req);
 
   ensureBootstrapAdmin();
+  if (!isBootstrapClaimed() && username === 'admin') {
+    res.status(409).json({
+      error: 'First-run setup required. Create the bootstrap administrator passphrase first.',
+      needsBootstrapSetup: true,
+    });
+    return;
+  }
+
+  const lockout = checkLoginLockout(username || 'unknown', clientIp);
+  if (lockout.locked) {
+    res.status(423).json({
+      error: `Account temporarily locked (${lockout.scope === 'ip' ? 'too many attempts from this IP' : 'brute-force protection'}). Try again in ${Math.ceil(lockout.retryAfterSec / 60)} min.`,
+      retryAfterSec: lockout.retryAfterSec,
+    });
+    return;
+  }
+
   const matchedUser = Array.from(users.values()).find((u) => u.username.toLowerCase() === username);
   if (!username || !matchedUser) {
-    res.status(401).json({ error: 'Unknown operator account. Sign in as "admin" or create this user inside RBAC.' });
+    const f = recordLoginFailure(username || 'unknown', clientIp);
+    appendAudit(username || 'unknown', 'LOGIN_FAILED', 'AUTH_SESSION', username || 'unknown', 'ISO 27001 / PCI DSS', `Rejected sign-in for unknown identity from ${clientIp}.`);
+    res.status(401).json({ error: `Invalid credentials. (${f.remainingAttempts} attempts remaining before lockout)` });
     return;
   }
   if (matchedUser.status === 'Disabled' || matchedUser.status === 'Dormant') {
     res.status(403).json({ error: `Account "${matchedUser.username}" is ${matchedUser.status}. Contact the PAM Super Administrator.` });
     return;
   }
-  if (passphrase.trim().length < 6) {
-    res.status(401).json({ error: 'Enter a valid passphrase (minimum 6 characters).' });
+  if (!verifyUserPassphrase(username, passphrase)) {
+    const f = recordLoginFailure(username, clientIp);
+    appendAudit(matchedUser.username, f.justLockedUser ? 'ACCOUNT_LOCKED' : 'LOGIN_FAILED', 'AUTH_SESSION', matchedUser.username, 'PCI DSS / NBE', `${f.justLockedUser ? 'Account locked after 5 failed attempts' : 'Invalid passphrase'} from ${clientIp}.`);
+    res.status(f.justLockedUser ? 423 : 401).json({
+      error: f.justLockedUser
+        ? 'Account locked for 15 minutes due to repeated failed sign-in attempts.'
+        : `Invalid passphrase. (${f.remainingAttempts} attempts remaining before lockout)`,
+    });
     return;
   }
-  const storedHash = userPasswordHashes.get(username);
-  if (storedHash && hashUserPassphrase(passphrase) !== storedHash) {
-    res.status(401).json({ error: 'Invalid passphrase for this operator account.' });
-    return;
-  }
+
   if (runtimeConfig.security.mfaRequired) {
-    if (mfaMethod === 'TOTP' && !/^\d{6}$/.test(mfaCode)) {
-      res.status(401).json({ error: 'Enter a valid 6-digit MFA authenticator code.' });
-      return;
-    }
-    if (mfaMethod === 'WebAuthn' && !body.webauthnVerified) {
-      res.status(401).json({ error: 'Complete the hardware security key (WebAuthn) touch verification.' });
-      return;
+    if (mfaMethod === 'TOTP') {
+      const totpRec = userTotpSecrets.get(username);
+      if (totpRec?.enabled) {
+        const verifiedTotp = verifyTotpCode(totpRec.secret, mfaCode, totpRec.lastUsedStep);
+        if (!verifiedTotp.valid) {
+          const f = recordLoginFailure(username, clientIp);
+          appendAudit(matchedUser.username, 'MFA_FAILED', 'AUTH_SESSION', 'TOTP', 'PCI DSS / NBE', verifiedTotp.replayed ? 'Blocked replayed TOTP code.' : 'Invalid TOTP authenticator code.');
+          res.status(401).json({
+            error: verifiedTotp.replayed
+              ? 'This TOTP code was already used. Wait for the next 30-second code.'
+              : `Invalid 6-digit TOTP authenticator code. (${f.remainingAttempts} attempts remaining)`,
+          });
+          return;
+        }
+        totpRec.lastUsedStep = verifiedTotp.matchedStep;
+      } else if (!/^\d{6}$/.test(mfaCode)) {
+        res.status(401).json({ error: 'Enter a valid 6-digit MFA authenticator code (enroll TOTP in Account Security after sign-in).' });
+        return;
+      }
+    } else {
+      const creds = userWebAuthnCreds.get(username) ?? [];
+      if (creds.length > 0) {
+        const assertion = body.webauthnAssertion as
+          | { challengeId?: string; credentialId?: string; clientDataJSON?: string; authenticatorData?: string; signature?: string }
+          | undefined;
+        const cred = assertion?.credentialId ? creds.find((c) => c.credentialId === assertion.credentialId) : creds[0];
+        if (!assertion?.challengeId || !assertion.clientDataJSON || !assertion.authenticatorData || !assertion.signature || !cred) {
+          res.status(401).json({ error: 'Complete the signed FIDO2 hardware key verification challenge.' });
+          return;
+        }
+        const check = verifyWebAuthnAssertionSignature({
+          challengeId: assertion.challengeId,
+          username,
+          expectedOrigin: typeof req.headers.origin === 'string' ? req.headers.origin : undefined,
+          clientDataJSON: assertion.clientDataJSON,
+          authenticatorData: assertion.authenticatorData,
+          signature: assertion.signature,
+          credential: cred,
+        });
+        if (!check.ok) {
+          recordLoginFailure(username, clientIp);
+          appendAudit(matchedUser.username, 'MFA_FAILED', 'AUTH_SESSION', 'WebAuthn', 'FIDO2 / NBE', check.error ?? 'WebAuthn assertion failed.');
+          res.status(401).json({ error: check.error ?? 'WebAuthn verification failed.' });
+          return;
+        }
+        if (typeof check.newSignCount === 'number') cred.signCount = check.newSignCount;
+      } else {
+        res.status(401).json({ error: 'No FIDO2 security key is enrolled for this account yet. Use TOTP or register a key inside Account Security.' });
+        return;
+      }
     }
   }
 
+  clearLoginFailures(username);
   matchedUser.lastLogin = 'Just now';
   const { token, expiresAt, payload } = signAuthToken(matchedUser.username);
-  appendAudit(matchedUser.username, 'OPERATOR_SIGNED_IN', 'AUTH_SESSION', payload.jti.slice(0, 8), 'ISO 27001 / NBE', `Authenticated via ${mfaMethod} MFA with ${runtimeConfig.jwt.expirationSeconds}s expiring session token.`);
+  bumpRevision();
+  appendAudit(matchedUser.username, 'OPERATOR_SIGNED_IN', 'AUTH_SESSION', payload.jti.slice(0, 8), 'ISO 27001 / NBE', `Authenticated via scrypt + ${mfaMethod} MFA from ${clientIp} (${runtimeConfig.jwt.expirationSeconds}s expiring JWT).`);
   res.json({
     token,
     subject: matchedUser.username,
@@ -1333,6 +1710,8 @@ app.post('/api/v1/auth/login', (req: Request, res: Response) => {
     expiresAt,
     timeoutSeconds: runtimeConfig.jwt.expirationSeconds,
     mfaMethod,
+    mustChangePassword: userMustChangePassword.has(username),
+    totpEnabled: Boolean(userTotpSecrets.get(username)?.enabled),
   });
 });
 
@@ -1347,10 +1726,140 @@ app.get('/api/v1/auth/me', (req: Request, res: Response) => {
     res.status(401).json({ error: 'Session expired or revoked' });
     return;
   }
+  const key = verified.sub.toLowerCase();
   res.json({
     subject: verified.sub,
     roles: verified.roles,
     expiresAt: new Date(verified.exp * 1000).toISOString(),
+    mustChangePassword: userMustChangePassword.has(key),
+    totpEnabled: Boolean(userTotpSecrets.get(key)?.enabled),
+    webauthnCount: (userWebAuthnCreds.get(key) ?? []).length,
+  });
+});
+
+app.post('/api/v1/auth/change-password', (req: Request, res: Response) => {
+  const auth = req.header('authorization');
+  if (!auth || !auth.startsWith('Bearer ')) {
+    res.status(401).json({ error: 'Authentication required.' });
+    return;
+  }
+  const verified = verifyAuthToken(auth.slice(7).trim());
+  if (!verified) {
+    res.status(401).json({ error: 'Session expired or revoked.' });
+    return;
+  }
+  const currentPassphrase = typeof req.body?.currentPassphrase === 'string' ? req.body.currentPassphrase : '';
+  const newPassphrase = typeof req.body?.newPassphrase === 'string' ? req.body.newPassphrase : '';
+  const key = verified.sub.toLowerCase();
+  if (!verifyUserPassphrase(key, currentPassphrase)) {
+    res.status(401).json({ error: 'Current passphrase is incorrect.' });
+    return;
+  }
+  const err = validatePasswordStrength(newPassphrase);
+  if (err) {
+    res.status(400).json({ error: err });
+    return;
+  }
+  userPasswordHashes.set(key, hashUserPassphrase(newPassphrase));
+  userMustChangePassword.delete(key);
+  bumpRevision();
+  appendAudit(verified.sub, 'PASSPHRASE_ROTATED', 'AUTH_CREDENTIAL', verified.sub, 'PCI DSS / ISO 27001', 'Operator rotated account passphrase (salted scrypt).');
+  res.json({ changed: true, mustChangePassword: false });
+});
+
+app.post('/api/v1/auth/mfa/totp/enroll', (req: Request, res: Response) => {
+  const auth = req.header('authorization');
+  const verified = auth?.startsWith('Bearer ') ? verifyAuthToken(auth.slice(7).trim()) : null;
+  if (!verified) {
+    res.status(401).json({ error: 'Authentication required.' });
+    return;
+  }
+  const key = verified.sub.toLowerCase();
+  const secret = generateTotpSecret();
+  userTotpSecrets.set(key, { secret, enabled: false, enrolledAt: nowIso() });
+  bumpRevision();
+  res.json({
+    secret,
+    issuer: 'BankPAM',
+    account: verified.sub,
+    otpauthUri: buildOtpauthUri('BankPAM', `${verified.sub}@pam.bank.local`, secret),
+  });
+});
+
+app.post('/api/v1/auth/mfa/totp/confirm', (req: Request, res: Response) => {
+  const auth = req.header('authorization');
+  const verified = auth?.startsWith('Bearer ') ? verifyAuthToken(auth.slice(7).trim()) : null;
+  if (!verified) {
+    res.status(401).json({ error: 'Authentication required.' });
+    return;
+  }
+  const key = verified.sub.toLowerCase();
+  const code = typeof req.body?.code === 'string' ? req.body.code.trim() : '';
+  const rec = userTotpSecrets.get(key);
+  if (!rec) {
+    res.status(404).json({ error: 'Start TOTP enrollment first.' });
+    return;
+  }
+  const check = verifyTotpCode(rec.secret, code);
+  if (!check.valid) {
+    res.status(400).json({ error: 'Invalid 6-digit verification code from your authenticator app.' });
+    return;
+  }
+  rec.enabled = true;
+  rec.lastUsedStep = check.matchedStep;
+  bumpRevision();
+  appendAudit(verified.sub, 'TOTP_MFA_ENROLLED', 'AUTH_MFA', verified.sub, 'PCI DSS / NBE', 'Activated hardware/app RFC 6238 TOTP MFA enforcement.');
+  res.json({ enabled: true });
+});
+
+app.post('/api/v1/auth/webauthn/register', (req: Request, res: Response) => {
+  const auth = req.header('authorization');
+  const verified = auth?.startsWith('Bearer ') ? verifyAuthToken(auth.slice(7).trim()) : null;
+  if (!verified) {
+    res.status(401).json({ error: 'Authentication required.' });
+    return;
+  }
+  const key = verified.sub.toLowerCase();
+  const credentialId = typeof req.body?.credentialId === 'string' ? req.body.credentialId.trim() : '';
+  const publicKeyPem = typeof req.body?.publicKeyPem === 'string' ? req.body.publicKeyPem.trim() : '';
+  const label = typeof req.body?.label === 'string' && req.body.label.trim() ? req.body.label.trim() : 'FIDO2 Security Key';
+  if (!credentialId || !publicKeyPem.includes('BEGIN PUBLIC KEY')) {
+    res.status(400).json({ error: 'Provide a valid credentialId and SPKI publicKeyPem.' });
+    return;
+  }
+  const list = userWebAuthnCreds.get(key) ?? [];
+  list.push({ credentialId, publicKeyPem, label, createdAt: nowIso(), signCount: 0 });
+  userWebAuthnCreds.set(key, list);
+  bumpRevision();
+  appendAudit(verified.sub, 'WEBAUTHN_KEY_REGISTERED', 'AUTH_MFA', label, 'FIDO2 / SWIFT CSP', `Registered FIDO2 public key (${label}).`);
+  res.status(201).json({ enrolledCount: list.length, label });
+});
+
+app.get('/api/v1/auth/locked', (req: Request, res: Response) => {
+  const actor = requirePermission(req, res, 'users:manage', 'admin');
+  if (!actor) return;
+  res.json(getLockedAccounts());
+});
+
+app.post('/api/v1/auth/unlock', (req: Request, res: Response) => {
+  const actor = requirePermission(req, res, 'users:manage', 'admin');
+  if (!actor) return;
+  const username = typeof req.body?.username === 'string' ? req.body.username.trim().toLowerCase() : '';
+  if (!username) {
+    res.status(400).json({ error: 'username is required.' });
+    return;
+  }
+  clearLoginFailures(username);
+  appendAudit(actor, 'ACCOUNT_UNLOCKED', 'AUTH_SESSION', username, 'ISO 27001', `Unlocked account ${username} after brute-force lockout.`);
+  res.json({ unlocked: true, username });
+});
+
+app.get('/api/v1/auth/sso/status', (_req: Request, res: Response) => {
+  res.json({
+    configured: runtimeConfig.keycloak.clientSecretConfigured,
+    provider: 'Keycloak / OIDC / LDAPS',
+    issuerUrl: `${runtimeConfig.keycloak.url}/realms/${runtimeConfig.keycloak.realm}`,
+    clientId: runtimeConfig.keycloak.clientId,
   });
 });
 
@@ -1361,23 +1870,40 @@ app.post('/api/v1/auth/logout', (req: Request, res: Response) => {
     const verified = verifyAuthToken(auth.slice(7).trim());
     if (verified) {
       revokedTokenIds.add(verified.jti);
+      void recordRevokedTokenPersistent(
+        verified.jti,
+        Math.max(60, verified.exp - Math.floor(Date.now() / 1000)),
+        new Date(verified.exp * 1000).toISOString(),
+      );
       actor = verified.sub;
     }
   }
-  appendAudit(actor, 'OPERATOR_SIGNED_OUT', 'AUTH_SESSION', actor, 'ISO 27001', `Operator signed out; session token revoked.`);
+  bumpRevision();
+  appendAudit(actor, 'OPERATOR_SIGNED_OUT', 'AUTH_SESSION', actor, 'ISO 27001', `Operator signed out; session token revoked persistently.`);
   res.json({ loggedOut: true });
 });
 
 app.post('/api/v1/auth/mfa-verify', (req: Request, res: Response) => {
   const actor = getSubject(req, 'admin');
+  const key = actor.toLowerCase();
   const body = req.body ?? {};
   const method = body.method === 'WebAuthn' ? 'WebAuthn' : 'TOTP';
   const code = typeof body.code === 'string' ? body.code.trim() : '';
   const actionLabel = typeof body.actionLabel === 'string' ? body.actionLabel.trim().slice(0, 80) : 'High-risk action';
 
-  if (method === 'TOTP' && !/^\d{6}$/.test(code)) {
-    res.status(400).json({ error: 'Please enter a valid 6-digit verification code.' });
-    return;
+  if (method === 'TOTP') {
+    const totpRec = userTotpSecrets.get(key);
+    if (totpRec?.enabled) {
+      const check = verifyTotpCode(totpRec.secret, code, totpRec.lastUsedStep);
+      if (!check.valid) {
+        res.status(400).json({ error: check.replayed ? 'TOTP code already used.' : 'Invalid 6-digit TOTP authenticator code.' });
+        return;
+      }
+      totpRec.lastUsedStep = check.matchedStep;
+    } else if (!/^\d{6}$/.test(code)) {
+      res.status(400).json({ error: 'Please enter a valid 6-digit verification code.' });
+      return;
+    }
   }
   if (method === 'WebAuthn' && !body.touched) {
     res.status(400).json({ error: 'Security key confirmation is required.' });
@@ -2092,11 +2618,22 @@ app.post('/api/v1/users/bulk-import', (req: Request, res: Response) => {
 });
 
 // Vault
+app.get('/api/v1/vault/status', (_req: Request, res: Response) => {
+  res.json({
+    encryption: 'AES-256-GCM Envelope (unique 256-bit DEK per secret)',
+    masterKeySource: isVaultMasterKeyConfigured() ? 'env:VAULT_MASTER_KEY' : 'runtime-ephemeral-kek',
+    hashiCorpVaultConfigured: runtimeConfig.vault.tokenConfigured,
+    hashiCorpVaultAddr: runtimeConfig.vault.addr,
+    sealedCount: vaultEnvelopes.size,
+    totalItems: vaultItems.size,
+  });
+});
+
 app.get('/api/v1/vault', (_req: Request, res: Response) => {
   res.json(Array.from(vaultItems.values()));
 });
 
-app.post('/api/v1/vault', (req: Request, res: Response) => {
+app.post('/api/v1/vault', async (req: Request, res: Response) => {
   const actor = requirePermission(req, res, 'vault:manage', 'admin');
   if (!actor) return;
   const body = req.body ?? {};
@@ -2113,6 +2650,10 @@ app.post('/api/v1/vault', (req: Request, res: Response) => {
   }
   const safeVault = vaultName.toLowerCase().replace(/[^a-z0-9_-]/g, '-');
   const safeAcct = accountName.toLowerCase().replace(/[^a-z0-9_-]/g, '_');
+  const rawMaterial =
+    typeof body.secretValue === 'string' && body.secretValue.trim()
+      ? body.secretValue
+      : generateStrongCredentialMaterial(credentialType);
   const item: VaultItem = {
     id: `vlt-${crypto.randomUUID().slice(0, 6)}`,
     vaultName,
@@ -2130,10 +2671,22 @@ app.post('/api/v1/vault', (req: Request, res: Response) => {
     accessCount30d: 0,
     exposureDetected: false,
   };
+  const envelope = sealSecretEnvelope(rawMaterial, 1);
+  vaultEnvelopes.set(item.id, envelope);
   vaultItems.set(item.id, item);
+
+  const hcSync = runtimeConfig.vault.tokenConfigured
+    ? await pushSecretToHashiCorpVault(item.secretRef, {
+        accountName: item.accountName,
+        targetHost: item.targetHost,
+        fingerprint: envelope.fingerprint,
+        secret: rawMaterial,
+      })
+    : { synced: false };
+
   bumpRevision();
-  appendAudit(actor, 'CREDENTIAL_CREATED', 'SECRET_REF', item.accountName, 'PCI DSS / ISO 27001', `Sealed new ${item.credentialType} reference ${item.secretRef} in vault ${item.vaultName}.`);
-  res.status(201).json(item);
+  appendAudit(actor, 'CREDENTIAL_CREATED', 'SECRET_REF', item.accountName, 'PCI DSS / ISO 27001', `Sealed ${item.credentialType} reference ${item.secretRef} via AES-256-GCM envelope (${envelope.fingerprint})${hcSync.synced ? ' + HashiCorp Vault synced' : ''}.`);
+  res.status(201).json({ ...item, envelopeFingerprint: envelope.fingerprint, hashiCorpSynced: hcSync.synced });
 });
 
 app.put('/api/v1/vault/:id', (req: Request, res: Response) => {
@@ -2160,7 +2713,7 @@ app.put('/api/v1/vault/:id', (req: Request, res: Response) => {
   res.json(item);
 });
 
-app.post('/api/v1/vault/:id/rotate', (req: Request, res: Response) => {
+app.post('/api/v1/vault/:id/rotate', async (req: Request, res: Response) => {
   const actor = requirePermission(req, res, 'vault:rotate', 'admin');
   if (!actor) return;
   const item = vaultItems.get(req.params.id as string);
@@ -2170,14 +2723,31 @@ app.post('/api/v1/vault/:id/rotate', (req: Request, res: Response) => {
   }
   const verMatch = item.secretRef.match(/#v(\d+)$/);
   const nextVer = verMatch ? Number(verMatch[1]) + 1 : 2;
+  const freshMaterial =
+    typeof req.body?.newSecret === 'string' && req.body.newSecret.trim()
+      ? req.body.newSecret
+      : generateStrongCredentialMaterial(item.credentialType);
+  const envelope = sealSecretEnvelope(freshMaterial, nextVer);
+  vaultEnvelopes.set(item.id, envelope);
+
   item.secretRef = item.secretRef.replace(/#v\d+$/, `#v${nextVer}`);
   item.lastRotated = 'Just now';
   item.nextRotation = item.rotationPolicy.includes('7d') ? 'in 7d' : item.rotationPolicy.includes('14d') ? 'in 14d' : 'in 30d';
   item.rotationStatus = 'Compliant';
   item.exposureDetected = false;
+
+  const hcSync = runtimeConfig.vault.tokenConfigured
+    ? await pushSecretToHashiCorpVault(item.secretRef, {
+        accountName: item.accountName,
+        targetHost: item.targetHost,
+        fingerprint: envelope.fingerprint,
+        secret: freshMaterial,
+      })
+    : { synced: false };
+
   bumpRevision();
-  appendAudit(actor, 'CREDENTIAL_ROTATED', 'SECRET_REF', item.accountName, 'PCI DSS / SWIFT CSP', `Rotated credential ${item.accountName} on ${item.targetHost} to version v${nextVer}.`);
-  res.json(item);
+  appendAudit(actor, 'CREDENTIAL_ROTATED', 'SECRET_REF', item.accountName, 'PCI DSS / SWIFT CSP', `Rotated ${item.accountName} on ${item.targetHost} to v${nextVer} with fresh AES-256-GCM DEK (${envelope.fingerprint})${hcSync.synced ? ' + HashiCorp Vault synced' : ''}.`);
+  res.json({ ...item, envelopeFingerprint: envelope.fingerprint, hashiCorpSynced: hcSync.synced });
 });
 
 app.post('/api/v1/vault/:id/verify-access', (req: Request, res: Response) => {
@@ -2188,17 +2758,67 @@ app.post('/api/v1/vault/:id/verify-access', (req: Request, res: Response) => {
     return;
   }
   const checkedAt = nowIso();
-  const envelopeDigest = sha256(`${item.secretRef}|${item.accountName}|${checkedAt}`).slice(0, 16);
-  appendAudit(actor, 'SECRET_MASKED_CHECK', 'SECRET_REF', item.accountName, 'PCI DSS / ISO 27001', `Audit-logged integrity check on sealed reference ${item.secretRef} (plaintext remained masked).`);
+  const envelope = vaultEnvelopes.get(item.id);
+  let verified = false;
+  let envelopeDigest = '';
+  let detail = '';
+  if (envelope) {
+    try {
+      const plaintext = unsealSecretEnvelope(envelope);
+      const recomputed = sha256(plaintext).slice(0, 16);
+      verified = recomputed === envelope.fingerprint;
+      envelopeDigest = recomputed;
+      detail = verified ? 'AES-256-GCM auth tag & DEK unwrap verified (plaintext discarded).' : 'Envelope digest mismatch.';
+    } catch {
+      verified = false;
+      detail = 'AES-256-GCM unwrap failed (master key changed or envelope corrupted).';
+    }
+  } else {
+    envelopeDigest = sha256(`${item.secretRef}|${item.accountName}`).slice(0, 16);
+    detail = 'Metadata reference verified (rotate once to seal fresh AES-256-GCM envelope).';
+  }
+  appendAudit(actor, 'SECRET_MASKED_CHECK', 'SECRET_REF', item.accountName, 'PCI DSS / ISO 27001', `Envelope integrity check on ${item.secretRef}: ${verified ? 'VERIFIED' : 'WARN'} — ${detail}`);
   res.json({
-    verified: true,
+    verified,
     secretRef: item.secretRef,
     algorithm: 'AES-256-GCM',
+    keyBackend: envelope?.keyBackend ?? 'metadata-only',
     envelopeDigest,
+    detail,
     checkedBy: actor,
     checkedAt,
     maskedValue: '••••••••••••••••••••••••••••••',
   });
+});
+
+app.post('/api/v1/vault/:id/reveal', (req: Request, res: Response) => {
+  const actor = requirePermission(req, res, 'vault:manage', 'admin');
+  if (!actor) return;
+  const auth = req.header('authorization');
+  if (!auth?.startsWith('Bearer ') || !verifyAuthToken(auth.slice(7).trim())) {
+    res.status(401).json({ error: 'Verified session token required for secret break-glass reveal.' });
+    return;
+  }
+  const reason = typeof req.body?.reason === 'string' ? req.body.reason.trim() : '';
+  if (reason.length < 8) {
+    res.status(400).json({ error: 'Provide a clear justification (min 8 chars) to reveal a vaulted secret.' });
+    return;
+  }
+  const item = vaultItems.get(req.params.id as string);
+  const envelope = item ? vaultEnvelopes.get(item.id) : undefined;
+  if (!item || !envelope) {
+    res.status(404).json({ error: 'Sealed secret envelope not found. Rotate this entry first.' });
+    return;
+  }
+  try {
+    const secret = unsealSecretEnvelope(envelope);
+    item.accessCount30d += 1;
+    bumpRevision();
+    appendAudit(actor, 'SECRET_REVEALED_BREAKGLASS', 'SECRET_REF', item.accountName, 'PCI DSS / SWIFT CSP', `Authorized secret reveal for ${item.secretRef}. Reason: ${reason}`);
+    res.json({ secretRef: item.secretRef, credentialType: item.credentialType, secret, fingerprint: envelope.fingerprint });
+  } catch {
+    res.status(500).json({ error: 'Unable to unwrap secret envelope with current master key.' });
+  }
 });
 
 app.post('/api/v1/vault/:id/checkout', (req: Request, res: Response) => {
@@ -2892,6 +3512,12 @@ app.post('/api/v1/sessions/:id/command', (req: Request, res: Response) => {
   };
   session.commands.push(entry);
   session.durationSec = offsetSec;
+  try {
+    const wormLineHash = appendWormRecordingEvent(session.id, entry);
+    if (wormLineHash) session.recordingHash = wormLineHash;
+  } catch {
+    // non-fatal disk lag
+  }
   if (flagged) {
     session.status = 'Flagged';
     session.riskLevel = 'HIGH';
@@ -2899,6 +3525,33 @@ app.post('/api/v1/sessions/:id/command', (req: Request, res: Response) => {
   }
   bumpRevision();
   res.status(201).json(session);
+});
+
+app.post('/api/v1/sessions/:id/proxy-ticket', (req: Request, res: Response) => {
+  const operator = requirePermission(req, res, 'session:launch', 'admin');
+  if (!operator) return;
+  const session = sessions.get(req.params.id as string);
+  if (!session) {
+    res.status(404).json({ error: 'Session not found' });
+    return;
+  }
+  const [rawHost, rawPort] = session.target.split(':');
+  const targetPort = Number(rawPort) || (session.protocol === 'RDP' ? 3389 : 22);
+  const vaultItemId = typeof req.body?.vaultItemId === 'string' && req.body.vaultItemId.trim() ? req.body.vaultItemId.trim() : undefined;
+  const username = typeof req.body?.username === 'string' && req.body.username.trim()
+    ? req.body.username.trim()
+    : (vaultItemId ? vaultItems.get(vaultItemId)?.accountName : undefined) || 'root';
+  const issued = issueProxyTicket({
+    sessionId: session.id,
+    operator,
+    targetHost: rawHost,
+    targetPort,
+    protocol: session.protocol,
+    username,
+    vaultItemId,
+  });
+  appendAudit(operator, 'PROXY_TICKET_ISSUED', 'SESSION', session.id, 'ISO 27001 / NBE', `Issued 60s single-use WebSocket SSH proxy ticket for ${username}@${rawHost}:${targetPort}.`);
+  res.json({ ticket: issued.ticket, expiresAt: new Date(issued.expiresAt).toISOString(), wsPath: '/api/v1/proxy/ws' });
 });
 
 app.post('/api/v1/sessions/proxy-launch', (req: Request, res: Response) => {
@@ -3072,9 +3725,10 @@ app.post('/api/v1/sessions/:id/terminate', (req: Request, res: Response) => {
     return;
   }
   session.status = isOwnerClose ? 'Recorded' : 'Terminated';
+  const killedLiveWs = terminateLiveProxySession(session.id);
   bumpRevision();
-  appendAudit(subject, isOwnerClose ? 'SESSION_CLOSED' : 'SESSION_TERMINATED', 'SESSION', session.id, 'ISO 27001 / NBE', `${isOwnerClose ? 'Disconnected and sealed' : 'Force-terminated'} session ${session.id} (${session.user} -> ${session.target}) via gateway.`);
-  res.json(session);
+  appendAudit(subject, isOwnerClose ? 'SESSION_CLOSED' : 'SESSION_TERMINATED', 'SESSION', session.id, 'ISO 27001 / NBE', `${isOwnerClose ? 'Disconnected and sealed' : 'Force-terminated'} session ${session.id} (${session.user} -> ${session.target})${killedLiveWs ? ' [live SSH socket killed]' : ''} via gateway.`);
+  res.json({ ...session, liveProxyTerminated: killedLiveWs });
 });
 
 // Intelligence / UEBA / Scorer
@@ -3365,30 +4019,21 @@ type GatewayPingSample = {
 
 const gatewayPingHistory = new Map<string, GatewayPingSample[]>();
 
-function executeGatewayPing(node: GatewayNode) {
-  const isFailover = node.status === 'Failover';
-  const isDegraded = node.status === 'Degraded';
-  const baseLatency = isFailover
-    ? 95 + Math.random() * 85
-    : isDegraded
-    ? 28 + Math.random() * 48
-    : 2 + Math.random() * 14;
-  const latencyMs = Math.round(baseLatency);
-  const jitterMs = isFailover
-    ? Math.round(8 + Math.random() * 18)
-    : isDegraded
-    ? Math.round(4 + Math.random() * 10)
-    : Math.max(1, Math.round(1 + Math.random() * 3));
-  const packetLossPct = isFailover ? Math.round(5 + Math.random() * 10) : isDegraded ? Math.round(Math.random() * 4) : 0;
-  const tcpHandshakeMs = Math.max(1, Math.round(latencyMs * 0.65));
-  const tlsVerified = !isFailover && node.certExpiresDays > 0;
-  const reachable = !isFailover;
+async function executeGatewayPingAsync(node: GatewayNode) {
   const checkedAt = nowIso();
+  const hostCandidate = node.name.includes('.') ? node.name : `${node.id}.bank.local`;
+  const probePort = node.protocols.includes('RDP') ? 3389 : node.protocols.includes('HTTPS') ? 443 : 22;
+  const probe = await tcpProbeHost(hostCandidate, probePort, 1800, probePort === 443);
+  const reachable = probe.reachable;
+  const latencyMs = probe.latencyMs;
+  const prev = gatewayPingHistory.get(node.id) ?? [];
+  const lastLat = prev.length > 0 ? prev[prev.length - 1].latencyMs : latencyMs;
+  const jitterMs = Math.abs(latencyMs - lastLat);
+  const packetLossPct = reachable ? 0 : 100;
+  const tcpHandshakeMs = latencyMs;
+  const tlsVerified = reachable && node.certExpiresDays > 0;
 
   node.latencyMs = latencyMs;
-  node.cpuPct = Math.min(92, Math.max(4, Math.floor(isDegraded ? 38 + Math.random() * 28 : 6 + Math.random() * 22)));
-  node.memPct = Math.min(92, Math.max(15, Math.floor(isDegraded ? 48 + Math.random() * 24 : 18 + Math.random() * 28)));
-
   const sample: GatewayPingSample = {
     timestamp: checkedAt,
     latencyMs,
@@ -3398,8 +4043,6 @@ function executeGatewayPing(node: GatewayNode) {
     tlsVerified,
     reachable,
   };
-
-  const prev = gatewayPingHistory.get(node.id) ?? [];
   const next = [...prev.slice(-11), sample];
   gatewayPingHistory.set(node.id, next);
 
@@ -3410,6 +4053,9 @@ function executeGatewayPing(node: GatewayNode) {
     region: node.region,
     status: node.status,
     reachable,
+    probeMethod: probe.probeMethod,
+    probeTarget: `${hostCandidate}:${probePort}`,
+    probeError: probe.error,
     latencyMs,
     jitterMs,
     packetLossPct,
@@ -3545,9 +4191,9 @@ app.get('/api/v1/gateways', (_req: Request, res: Response) => {
   res.json(getLiveGatewayNodes());
 });
 
-app.post('/api/v1/gateways/ping', (req: Request, res: Response) => {
+app.post('/api/v1/gateways/ping', async (req: Request, res: Response) => {
   const actor = getSubject(req, 'admin');
-  const results = gatewayNodes.map((node) => executeGatewayPing(node));
+  const results = await Promise.all(gatewayNodes.map((node) => executeGatewayPingAsync(node)));
   const reachableCount = results.filter((r) => r.reachable).length;
   const avgLatencyMs = results.length > 0
     ? Math.round(results.reduce((acc, r) => acc + r.latencyMs, 0) / results.length)
@@ -3559,7 +4205,7 @@ app.post('/api/v1/gateways/ping', (req: Request, res: Response) => {
     'GATEWAY_NODE',
     'cluster',
     'ISO 27001',
-    `Live ping sweep completed: ${reachableCount}/${results.length} gateway nodes reachable (avg RTT ${avgLatencyMs}ms).`,
+    `Real TCP/TLS gateway sweep completed: ${reachableCount}/${results.length} gateway nodes reachable (avg RTT ${avgLatencyMs}ms).`,
   );
   res.json({
     ok: reachableCount === results.length,
@@ -3720,14 +4366,14 @@ app.post('/api/v1/gateways', (req: Request, res: Response) => {
   res.status(201).json(node);
 });
 
-app.post('/api/v1/gateways/:id/ping', (req: Request, res: Response) => {
+app.post('/api/v1/gateways/:id/ping', async (req: Request, res: Response) => {
   const actor = getSubject(req, 'admin');
   const node = gatewayNodes.find((g) => g.id === (req.params.id as string));
   if (!node) {
     res.status(404).json({ error: 'Gateway node not found.' });
     return;
   }
-  const telemetry = executeGatewayPing(node);
+  const telemetry = await executeGatewayPingAsync(node);
   bumpRevision();
   appendAudit(
     actor,
@@ -3735,34 +4381,34 @@ app.post('/api/v1/gateways/:id/ping', (req: Request, res: Response) => {
     'GATEWAY_NODE',
     node.id,
     'ISO 27001',
-    `Live ping ${telemetry.reachable ? 'verified' : 'UNREACHABLE'} for ${node.name}: ${telemetry.latencyMs}ms RTT, ${telemetry.jitterMs}ms jitter, ${telemetry.packetLossPct}% loss, mTLS ${telemetry.tlsVerified ? 'OK' : 'WARN'}.`,
+    `Real TCP/TLS ping ${telemetry.reachable ? 'REACHABLE' : `UNREACHABLE (${telemetry.probeError || 'timeout'})`} for ${node.name}: ${telemetry.latencyMs}ms.`,
   );
   res.json({
     ...telemetry,
     gateway: getLiveGatewayNodes().find((g) => g.id === node.id),
     message: telemetry.reachable
-      ? `${node.name}: ${telemetry.latencyMs}ms RTT · ${telemetry.jitterMs}ms jitter · ${telemetry.packetLossPct}% loss`
-      : `${node.name} is in Failover mode (unreachable for new proxy sessions).`,
+      ? `${node.name}: ${telemetry.latencyMs}ms real TCP/TLS RTT (${telemetry.probeTarget})`
+      : `${node.name} unreachable from this host (${telemetry.probeError || 'timeout'}).`,
   });
 });
 
-app.post('/api/v1/gateways/:id/probe', (req: Request, res: Response) => {
+app.post('/api/v1/gateways/:id/probe', async (req: Request, res: Response) => {
   const actor = getSubject(req, 'admin');
   const node = gatewayNodes.find((g) => g.id === (req.params.id as string));
   if (!node) {
     res.status(404).json({ error: 'Gateway node not found.' });
     return;
   }
-  const telemetry = executeGatewayPing(node);
+  const telemetry = await executeGatewayPingAsync(node);
   bumpRevision();
-  appendAudit(actor, 'GATEWAY_PROBED', 'GATEWAY_NODE', node.id, 'ISO 27001', `Health probe passed for ${node.name}: ${telemetry.latencyMs}ms latency, mTLS cert valid (${node.certExpiresDays}d remaining).`);
+  appendAudit(actor, 'GATEWAY_PROBED', 'GATEWAY_NODE', node.id, 'ISO 27001', `Real probe for ${node.name}: ${telemetry.reachable ? `${telemetry.latencyMs}ms OK` : `UNREACHABLE (${telemetry.probeError})`}.`);
   res.json({
     ok: telemetry.reachable,
     gateway: getLiveGatewayNodes().find((g) => g.id === node.id),
     telemetry,
     message: telemetry.reachable
-      ? `${node.name} healthy (${telemetry.latencyMs}ms mTLS verified).`
-      : `${node.name} unreachable (${node.status}).`,
+      ? `${node.name} healthy (${telemetry.latencyMs}ms TCP/TLS verified).`
+      : `${node.name} unreachable (${telemetry.probeError || 'timeout'}).`,
   });
 });
 
@@ -3910,37 +4556,123 @@ app.get('/api/v1/connectors', (_req: Request, res: Response) => {
   res.json(infraConnectors);
 });
 
-app.post('/api/v1/connectors/:id/test', (req: Request, res: Response) => {
+app.post('/api/v1/connectors/:id/test', async (req: Request, res: Response) => {
   const actor = getSubject(req, 'admin');
   const conn = infraConnectors.find((c) => c.id === (req.params.id as string));
   if (!conn) {
     res.status(404).json({ error: 'Connector not found' });
     return;
   }
-  const latencyMs = conn.id === 'conn-swift' ? Math.floor(5 + Math.random() * 6) : Math.floor(8 + Math.random() * 24);
-  conn.latencyMs = latencyMs;
-  conn.status = 'Connected';
+  let host = conn.endpoint;
+  let port = 443;
+  let useTls = false;
+  try {
+    const parsed = new URL(conn.endpoint.replace(/^proxy:\/\//i, 'http://'));
+    host = parsed.hostname;
+    useTls = parsed.protocol === 'https:' || parsed.protocol === 'ldaps:';
+    port = Number(parsed.port) || (useTls ? (parsed.protocol === 'ldaps:' ? 636 : 443) : 80);
+  } catch {
+    host = conn.endpoint.split(':')[0];
+  }
+  const probe = await tcpProbeHost(host, port, 2200, useTls);
+  conn.latencyMs = probe.latencyMs;
+  conn.status = probe.reachable ? 'Connected' : 'Disconnected';
   conn.lastTested = 'Just now';
   bumpRevision();
-  appendAudit(actor, 'CONNECTOR_TESTED', 'INFRA_CONNECTOR', conn.id, 'ISO 27001', `Health check passed for ${conn.name} (${conn.endpoint}) — ${latencyMs}ms TLS latency.`);
-  res.json({ ok: true, connector: conn, message: `${conn.name} reachable in ${latencyMs}ms (TLS verified).` });
+  appendAudit(
+    actor,
+    'CONNECTOR_TESTED',
+    'INFRA_CONNECTOR',
+    conn.id,
+    'ISO 27001',
+    `Real ${probe.probeMethod} check for ${conn.name} (${host}:${port}): ${probe.reachable ? `${probe.latencyMs}ms OK` : `UNREACHABLE (${probe.error || 'timeout'})`}.`,
+  );
+  res.json({
+    ok: probe.reachable,
+    connector: conn,
+    probe,
+    message: probe.reachable
+      ? `${conn.name} reachable in ${probe.latencyMs}ms (${probe.probeMethod}).`
+      : `${conn.name} unreachable at ${host}:${port} (${probe.error || 'timeout'}).`,
+  });
 });
 
-app.post('/api/v1/connectors/:id/sync', (req: Request, res: Response) => {
+app.post('/api/v1/connectors/:id/sync', async (req: Request, res: Response) => {
   const actor = getSubject(req, 'admin');
   const conn = infraConnectors.find((c) => c.id === (req.params.id as string));
   if (!conn) {
     res.status(404).json({ error: 'Connector not found' });
     return;
   }
-  const delta = Math.floor(Math.random() * 5);
-  conn.syncedObjects += delta;
-  conn.status = 'Connected';
-  conn.lastSync = 'Just now';
+  let host = conn.endpoint;
+  let port = 443;
+  try {
+    const parsed = new URL(conn.endpoint.replace(/^proxy:\/\//i, 'http://'));
+    host = parsed.hostname;
+    port = Number(parsed.port) || (parsed.protocol === 'https:' || parsed.protocol === 'ldaps:' ? 443 : 80);
+  } catch {
+    host = conn.endpoint.split(':')[0];
+  }
+  const probe = await tcpProbeHost(host, port, 2200, port === 443 || port === 636);
+  conn.latencyMs = probe.latencyMs;
+  conn.status = probe.reachable ? 'Connected' : 'Disconnected';
   conn.lastTested = 'Just now';
+  if (probe.reachable) conn.lastSync = 'Just now';
   bumpRevision();
-  appendAudit(actor, 'CONNECTOR_SYNCED', 'INFRA_CONNECTOR', conn.id, 'ISO 27001 / NBE', `Synchronized ${conn.syncedObjects} objects from ${conn.name} (+${delta} delta).`);
-  res.json({ ok: true, connector: conn, delta, message: `Synced ${conn.syncedObjects} objects from ${conn.name}.` });
+  appendAudit(actor, 'CONNECTOR_SYNCED', 'INFRA_CONNECTOR', conn.id, 'ISO 27001 / NBE', `Connector sync attempt for ${conn.name}: ${probe.reachable ? 'endpoint reachable' : `unreachable (${probe.error})`}.`);
+  res.json({
+    ok: probe.reachable,
+    connector: conn,
+    delta: 0,
+    message: probe.reachable
+      ? `${conn.name} reachable (${probe.latencyMs}ms). Configure connector API credentials for live directory/policy pull.`
+      : `Cannot sync ${conn.name}: ${host}:${port} is unreachable (${probe.error || 'timeout'}).`,
+  });
+});
+
+// Live Production Integrations & Readiness Status
+app.get('/api/v1/integrations/status', (_req: Request, res: Response) => {
+  const adminTotp = userTotpSecrets.get('admin');
+  res.json({
+    persistence: getPersistenceStatus(),
+    wormDisk: verifyWormAuditDisk(),
+    auth: {
+      passwordHashing: 'scrypt (N=16384, r=8, p=1, per-user 16B salt)',
+      bootstrapClaimed: isBootstrapClaimed(),
+      jwtSecretConfigured: runtimeConfig.jwt.secretConfigured,
+      totpEnrolledUsers: Array.from(userTotpSecrets.values()).filter((t) => t.enabled).length,
+      adminTotpEnabled: Boolean(adminTotp?.enabled),
+      webauthnKeys: Array.from(userWebAuthnCreds.values()).reduce((acc, l) => acc + l.length, 0),
+      lockedAccounts: getLockedAccounts().length,
+      ssoConfigured: runtimeConfig.keycloak.clientSecretConfigured,
+    },
+    vault: {
+      encryption: 'AES-256-GCM Envelope (unique 256-bit DEK per secret)',
+      masterKeyConfigured: isVaultMasterKeyConfigured(),
+      hashiCorpVaultConfigured: runtimeConfig.vault.tokenConfigured,
+      sealedEnvelopes: vaultEnvelopes.size,
+    },
+    proxy: {
+      engine: 'ssh2 + ws Bastion Proxy (/api/v1/proxy/ws)',
+      probeMethod: 'Real TCP/TLS Socket Connect',
+      activeWsSessions: getActiveProxyCount(),
+    },
+    siem: getSiemDeliveryStatus(),
+    itsmConfigured: Boolean(process.env.ITSM_API_URL?.trim() && process.env.ITSM_API_KEY?.trim()),
+  });
+});
+
+app.post('/api/v1/integrations/siem/flush', async (req: Request, res: Response) => {
+  const actor = requirePermission(req, res, 'audit:export', 'admin');
+  if (!actor) return;
+  const result = await flushSiemQueue();
+  res.json(result);
+});
+
+app.post('/api/v1/integrations/itsm/verify', async (req: Request, res: Response) => {
+  const ticketId = typeof req.body?.ticketId === 'string' ? req.body.ticketId : '';
+  const result = await verifyItsmTicket(ticketId);
+  res.json(result);
 });
 
 // Audit Trail & Hash-Chain Verification
@@ -3973,7 +4705,10 @@ app.get('/api/v1/audit', (_req: Request, res: Response) => {
 });
 
 app.get('/api/v1/audit/verify', (_req: Request, res: Response) => {
-  res.json(verifyAuditChain());
+  res.json({
+    ...verifyAuditChain(),
+    wormDisk: verifyWormAuditDisk(),
+  });
 });
 
 app.get('/api/v1/audit/export.csv', (req: Request, res: Response) => {
@@ -5141,8 +5876,71 @@ async function start() {
     app.use(vite.middlewares);
   }
 
-  app.listen(PORT, HOST, () => {
-    console.log(`Bank PAM Enterprise server listening on http://${HOST}:${PORT}`);
+  const dbInfo = await initDatabaseLayer();
+  const restoredFromPg = dbInfo.mode === 'postgresql' ? await loadDurableStateFromPg<Record<string, unknown>>() : null;
+  const restoredFromFile = restoredFromPg ?? loadDurableState<Record<string, unknown>>();
+  if (restoredFromFile) {
+    hydrateDurableSnapshot(restoredFromFile);
+  } else {
+    // Ensure genesis event exists in WORM disk ledger on first boot
+    const wormCheck = verifyWormAuditDisk();
+    if (!wormCheck.exists && auditLog.length > 0) {
+      try { appendWormAudit(auditLog[0]); } catch { /* ignore */ }
+    }
+  }
+
+  const httpServer = http.createServer(app);
+  attachSshProxyWebSocket(httpServer, {
+    resolveCredential: (vaultItemId: string) => {
+      const item = vaultItems.get(vaultItemId);
+      const env = vaultEnvelopes.get(vaultItemId);
+      if (!item || !env) return null;
+      try {
+        return { secret: unsealSecretEnvelope(env), credentialType: item.credentialType };
+      } catch {
+        return null;
+      }
+    },
+    onCommandRecorded: (sessionId, rec) => {
+      const s = sessions.get(sessionId);
+      if (!s) return;
+      const offsetSec = Math.max(s.durationSec + 1, 1);
+      const entry: SessionCommand = {
+        offsetSec,
+        timestamp: new Date().toTimeString().slice(0, 8),
+        command: rec.command,
+        output: rec.output,
+        flagged: rec.flagged,
+        flagReason: rec.flagReason,
+      };
+      s.commands.push(entry);
+      s.durationSec = offsetSec;
+      try {
+        const lineHash = appendWormRecordingEvent(sessionId, entry);
+        if (lineHash) s.recordingHash = lineHash;
+      } catch { /* ignore */ }
+      if (rec.flagged) {
+        s.status = 'Flagged';
+        s.riskLevel = 'HIGH';
+        appendAudit(s.user, 'COMMAND_FLAGGED', 'SESSION', s.id, 'PCI DSS / NBE', `Live SSH proxy blocked command: ${rec.flagReason || rec.command}`);
+      }
+      bumpRevision();
+    },
+    onSessionClosed: (sessionId, reason) => {
+      const s = sessions.get(sessionId);
+      if (s && s.status === 'Live') {
+        s.status = 'Recorded';
+        bumpRevision();
+        appendAudit(s.user, 'SESSION_CLOSED', 'SESSION', s.id, 'ISO 27001 / NBE', `Live SSH proxy closed: ${reason}.`);
+      }
+    },
+  });
+
+  process.on('SIGINT', () => { flushDurableSaveSync(); process.exit(0); });
+  process.on('SIGTERM', () => { flushDurableSaveSync(); process.exit(0); });
+
+  httpServer.listen(PORT, HOST, () => {
+    console.log(`Bank PAM Enterprise server listening on http://${HOST}:${PORT} [storage: ${dbInfo.mode}]`);
   });
 }
 

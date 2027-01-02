@@ -1,4 +1,4 @@
-const BACKUP_KEY = 'bank-pam-state-backup-v3';
+const BACKUP_KEY = 'bank-pam-state-backup-v4';
 const ACK_ALERTS_KEY = 'bank-pam-ack-alerts-v2';
 
 export type StoredBackup = {
