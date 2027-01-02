@@ -1,0 +1,1028 @@
+<!DOCTYPE html>
+<html lang="en" class="dark">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>CoreVault PAM — Sovereign Banking Security</title>
+  <!-- Load Tailwind CSS -->
+  <script src="https://cdn.tailwindcss.com"></script>
+  <!-- Load Inter & JetBrains Mono fonts -->
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link
+    href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&family=JetBrains+Mono:wght@400;500;600&display=swap"
+    rel="stylesheet"
+  />
+  <script>
+    tailwind.config = {
+      darkMode: 'class',
+      theme: {
+        extend: {
+          fontFamily: {
+            sans: ['Inter', 'system-ui', 'sans-serif'],
+            mono: ['JetBrains Mono', 'ui-monospace', 'SFMono-Regular', 'monospace'],
+          },
+          colors: {
+            vault: {
+              bg: '#021536',
+              panel: '#06265E',
+              emerald: '#0073FF',
+              mint: '#38BDF8',
+              gold: '#F02D22',
+              amber: '#FF5A4E',
+            },
+          },
+          animation: {
+            'fade-in': 'fadeIn 0.25s ease-out forwards',
+            'slide-up': 'slideUp 0.35s cubic-bezier(0.16, 1, 0.3, 1) forwards',
+            'grid-drift': 'gridDrift 32s linear infinite',
+            'pulse-slow': 'pulseSlow 3s ease-in-out infinite',
+          },
+          keyframes: {
+            fadeIn: {
+              '0%': { opacity: '0' },
+              '100%': { opacity: '1' },
+            },
+            slideUp: {
+              '0%': { opacity: '0', transform: 'translateY(12px) scale(0.98)' },
+              '100%': { opacity: '1', transform: 'translateY(0) scale(1)' },
+            },
+            gridDrift: {
+              '0%': { backgroundPosition: '0 0, 0 0, 0 0' },
+              '100%': { backgroundPosition: '60px 60px, 60px 60px, 60px 60px' },
+            },
+            pulseSlow: {
+              '0%, 100%': { opacity: '0.65' },
+              '50%': { opacity: '1' },
+            },
+          },
+        },
+      },
+    };
+  </script>
+  <style>
+    /* Deep Hijra Bank royal blue architectural grid background */
+    .vault-grid {
+      background-image:
+        radial-gradient(circle at 1px 1px, rgba(56, 189, 248, 0.2) 1px, transparent 0),
+        linear-gradient(to right, rgba(0, 115, 255, 0.12) 1px, transparent 1px),
+        linear-gradient(to bottom, rgba(255, 255, 255, 0.04) 1px, transparent 1px);
+      background-size: 30px 30px, 60px 60px, 60px 60px;
+      animation: gridDrift 32s linear infinite;
+    }
+
+    /* Hijra Bank standard vibrant corporate blue ambient lighting */
+    .ambient-left {
+      background:
+        radial-gradient(700px circle at 12% 14%, rgba(0, 115, 255, 0.45), transparent 58%),
+        radial-gradient(500px circle at 85% 88%, rgba(56, 189, 248, 0.22), transparent 60%),
+        linear-gradient(155deg, #003B95 0%, #0052CC 52%, #002B70 100%);
+    }
+    .ambient-right {
+      background:
+        radial-gradient(560px circle at 82% 16%, rgba(0, 115, 255, 0.35), transparent 56%),
+        radial-gradient(460px circle at 18% 90%, rgba(240, 45, 34, 0.10), transparent 60%),
+        linear-gradient(180deg, #002B70 0%, #0043A4 100%);
+    }
+
+    /* Frosted Hijra blue glass surface */
+    .obsidian-glass {
+      background: rgba(3, 30, 79, 0.78);
+      backdrop-filter: blur(20px);
+      -webkit-backdrop-filter: blur(20px);
+      border: 1px solid rgba(56, 189, 248, 0.28);
+    }
+
+    /* Primary Hijra Bank Blue action button */
+    .btn-emerald {
+      background: linear-gradient(135deg, #0052CC 0%, #0073FF 55%, #38BDF8 100%);
+      box-shadow: 0 12px 28px -8px rgba(0, 115, 255, 0.65), inset 0 1px 0 rgba(255, 255, 255, 0.3);
+    }
+    .btn-emerald:hover {
+      background: linear-gradient(135deg, #0062F5 0%, #1A85FF 60%, #5CCBFF 100%);
+      box-shadow: 0 16px 34px -8px rgba(56, 189, 248, 0.7), inset 0 1px 0 rgba(255, 255, 255, 0.4);
+    }
+
+    /* Focus rings */
+    input:focus-visible,
+    button:focus-visible {
+      outline: 2px solid rgba(56, 189, 248, 0.85);
+      outline-offset: 2px;
+    }
+
+    /* Hide spin buttons on numeric inputs */
+    .totp-box::-webkit-outer-spin-button,
+    .totp-box::-webkit-inner-spin-button {
+      -webkit-appearance: none;
+      margin: 0;
+    }
+  </style>
+</head>
+<body class="min-h-screen bg-[#002B70] text-white font-sans antialiased selection:bg-sky-400/30 selection:text-white flex flex-col overflow-x-hidden">
+
+  <!-- ==================== 1. TOP MINIMAL SECURITY STATUS BAR ==================== -->
+  <header class="sticky top-0 z-40 w-full bg-[#002460]/90 backdrop-blur-md border-b border-sky-400/25 px-4 sm:px-6 lg:px-10 py-2.5">
+    <div class="max-w-[1600px] mx-auto flex flex-wrap items-center justify-between gap-3 text-[11px] font-medium">
+      <!-- Live Telemetry Indicators -->
+      <div class="flex flex-wrap items-center gap-x-5 gap-y-1.5">
+        <div class="inline-flex items-center gap-2 text-slate-200">
+          <span class="relative flex h-2 w-2">
+            <span class="animate-ping absolute inline-flex h-full w-full rounded-full bg-emerald-400 opacity-75"></span>
+            <span class="relative inline-flex rounded-full h-2 w-2 bg-emerald-400"></span>
+          </span>
+          <span>HSM Cluster: <strong class="text-emerald-400 font-semibold">Online</strong></span>
+        </div>
+
+        <div class="hidden sm:inline-flex items-center gap-2 text-slate-300">
+          <span class="h-1.5 w-1.5 rounded-full bg-emerald-400 animate-pulse-slow"></span>
+          <span>WORM Audit Ledger: <strong class="text-slate-100 font-semibold">Synced</strong></span>
+        </div>
+
+        <div class="inline-flex items-center gap-1.5 rounded-full bg-yellow-500/10 border border-yellow-500/30 px-2.5 py-0.5 text-yellow-400 font-mono tracking-tight">
+          <svg class="h-3 w-3" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+            <path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z" />
+          </svg>
+          <span>NBE / PCI DSS 4.0 Mode</span>
+        </div>
+      </div>
+
+      <!-- Live UTC / EAT Clock -->
+      <div class="flex items-center gap-2 font-mono text-slate-400">
+        <svg class="h-3.5 w-3.5 text-emerald-400/80" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+          <circle cx="12" cy="12" r="10" />
+          <polyline points="12 6 12 12 16 14" />
+        </svg>
+        <span id="liveClockUtc" class="text-slate-300">--:--:-- UTC</span>
+        <span class="text-slate-600">|</span>
+        <span id="liveClockEat" class="text-yellow-400/90">--:--:-- EAT</span>
+      </div>
+    </div>
+  </header>
+
+  <!-- ==================== 2. ASYMMETRIC SPLIT-SCREEN LAYOUT ==================== -->
+  <main class="flex-1 w-full flex flex-col lg:flex-row">
+
+    <!-- ==================== LEFT PANEL: Branding, Capabilities & Bootstrap Status ==================== -->
+    <section class="relative w-full lg:w-[54%] xl:w-[56%] vault-grid ambient-left border-b lg:border-b-0 lg:border-r border-emerald-500/15 flex flex-col justify-between p-6 sm:p-10 xl:p-14">
+      <div class="relative z-10 max-w-2xl w-full mx-auto lg:mx-0">
+
+        <!-- CoreVault Shield Emblem & Wordmark -->
+        <div class="flex flex-wrap items-center gap-4 mb-8">
+          <div class="relative flex h-14 w-14 flex-shrink-0 items-center justify-center rounded-2xl bg-[#0052CC] border border-sky-300/60 shadow-lg shadow-blue-950/60 overflow-hidden">
+            <!-- Hijra Bank Logo Image with seamless SVG fallback -->
+            <img
+              src="logo.jpg"
+              alt="Hijra Bank Logo"
+              class="h-full w-full object-cover"
+              onerror="this.style.display='none'; this.nextElementSibling.classList.remove('hidden');"
+            />
+            <svg class="hidden h-12 w-12" viewBox="0 0 100 100" fill="none" xmlns="http://www.w3.org/2000/svg" aria-label="Hijra Bank emblem">
+              <rect width="100" height="100" rx="20" fill="#0066FF" />
+              <path d="M59 24 L76 15 L76 52 C76 74 61 82 46 78 C58 75 65 65 65 50 L65 29 Z" fill="#FFFFFF" />
+              <path d="M43 34 L63 23 L65 44 C56 36 47 34 43 34 Z" fill="#EE2A24" />
+              <path d="M12 76 C28 74 44 63 45 48 C46 39 39 36 33 43 C27 50 32 68 48 73 C37 74 26 78 12 76 Z" fill="#FFFFFF" />
+            </svg>
+            <span class="absolute -top-0.5 -right-0.5 h-2.5 w-2.5 rounded-full bg-[#EE2A24] border-2 border-[#002B70]"></span>
+          </div>
+          <div>
+            <div class="flex flex-wrap items-center gap-2.5">
+              <span class="text-xl sm:text-2xl font-extrabold tracking-tight text-white">Hijra Bank <span class="text-sky-300">PAM</span></span>
+              <span class="inline-flex items-center gap-1 rounded-full bg-sky-400/15 border border-sky-300/40 px-2.5 py-0.5 text-[10px] font-semibold uppercase tracking-wider text-sky-200">
+                Sovereign Banking Security
+              </span>
+            </div>
+            <p class="text-xs text-sky-100/75 mt-0.5 font-mono">CoreVault IFB Infrastructure · Privileged Enclave v4.2</p>
+          </div>
+        </div>
+
+        <!-- Main Headline & Subtitle -->
+        <h1 class="text-3xl sm:text-4xl xl:text-[2.6rem] font-extrabold tracking-tight text-white leading-[1.12] mb-4">
+          Zero-Trust <span class="text-transparent bg-clip-text bg-gradient-to-r from-emerald-400 to-yellow-300">IFB Banking</span> Jump Access
+        </h1>
+        <p class="text-sm sm:text-base text-slate-300 leading-relaxed mb-7 max-w-xl">
+          Ephemeral, least-privilege <strong class="text-emerald-300 font-semibold">PAM Jump Server</strong> brokering to <strong class="text-white font-semibold">IFB (Interest-Free Banking)</strong> core servers, Murabaha/Mudarabah ledgers, SWIFT gateways, and production databases.
+        </p>
+
+        <!-- ==================== CIRCULAR PAM PRINCIPLES HUB (IFB & PAM JUMPER) ==================== -->
+        <div class="obsidian-glass rounded-2xl p-5 sm:p-6 mb-7 border border-emerald-500/25 shadow-2xl shadow-black/40">
+          <div class="flex flex-wrap items-center justify-between gap-2 mb-4">
+            <div class="flex items-center gap-2">
+              <span class="h-2 w-2 rounded-full bg-emerald-400 animate-pulse-slow"></span>
+              <h2 class="text-xs font-semibold uppercase tracking-wider text-emerald-300">PAM Jump Security Orbit · IFB Core Servers</h2>
+            </div>
+            <span class="font-mono text-[10px] text-slate-400">Hover or tap a circle</span>
+          </div>
+
+          <!-- Responsive Radial / Circular Grid Layout -->
+          <div class="relative flex flex-col sm:flex-row items-center justify-between gap-6">
+            <!-- Orbital Ring Visualization -->
+            <div class="relative w-[270px] h-[270px] sm:w-[300px] sm:h-[300px] flex-shrink-0 mx-auto">
+              <!-- Outer Dashed Orbit Ring -->
+              <div class="absolute inset-3 rounded-full border border-dashed border-emerald-400/30"></div>
+              <!-- Inner Glow Ring -->
+              <div class="absolute inset-12 rounded-full border border-yellow-400/20 bg-emerald-500/[0.03]"></div>
+
+              <!-- CENTER HUB: PAM Jump Server -> IFB Core -->
+              <div class="absolute inset-0 flex items-center justify-center pointer-events-none">
+                <div class="relative flex h-24 w-24 flex-col items-center justify-center rounded-full bg-gradient-to-br from-[#0D1A2F] to-[#060B14] border-2 border-emerald-400/60 shadow-lg shadow-emerald-950/80 text-center p-2">
+                  <span class="animate-ping absolute inset-0 rounded-full bg-emerald-400/15 opacity-70"></span>
+                  <svg class="h-6 w-6 text-emerald-300 mb-0.5" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                    <rect x="2" y="3" width="20" height="14" rx="2" />
+                    <path d="m7 9 2 2-2 2" />
+                    <line x1="11" y1="13" x2="15" y2="13" />
+                    <line x1="8" y1="21" x2="16" y2="21" />
+                    <line x1="12" y1="17" x2="12" y2="21" />
+                  </svg>
+                  <span class="text-[10px] font-bold text-white leading-tight">PAM Jumper</span>
+                  <span class="text-[9px] font-mono text-yellow-300 leading-tight">IFB Core</span>
+                </div>
+              </div>
+
+              <!-- Node 1 (Top): Dual-Control Break-Glass -->
+              <button
+                type="button"
+                data-principle="dual"
+                class="principle-node absolute top-0 left-1/2 -translate-x-1/2 flex h-14 w-14 flex-col items-center justify-center rounded-full bg-gradient-to-br from-yellow-500/25 via-[#0D1526] to-[#060B14] border-2 border-yellow-400/70 text-yellow-300 shadow-lg shadow-yellow-950/50 hover:scale-110 transition-all cursor-pointer"
+                title="Dual-Control Break-Glass"
+                aria-label="Dual-Control Break-Glass"
+              >
+                <svg class="h-5 w-5" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round">
+                  <path d="M9 3.5L4 5.5v4.5c0 3.7 2.2 6.6 5 8 2.8-1.4 5-4.3 5-8V5.5L9 3.5z" />
+                  <path d="M15 7.5l5 2v4.5c0 3.2-1.8 5.7-4.5 7-1.1-.5-2-1.3-2.7-2.2" />
+                </svg>
+                <span class="text-[8px] font-bold uppercase tracking-tight mt-0.5">4-Eyes</span>
+              </button>
+
+              <!-- Node 2 (Right-Top): Ephemeral Jump Broker -->
+              <button
+                type="button"
+                data-principle="jump"
+                class="principle-node absolute top-[22%] right-0 flex h-14 w-14 flex-col items-center justify-center rounded-full bg-gradient-to-br from-emerald-500/25 via-[#0D1526] to-[#060B14] border border-emerald-400/55 text-emerald-300 shadow-lg shadow-emerald-950/50 hover:scale-110 transition-all cursor-pointer"
+                title="Ephemeral Jump Brokering"
+                aria-label="Ephemeral Jump Brokering"
+              >
+                <svg class="h-5 w-5" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round">
+                  <circle cx="12" cy="12" r="9" stroke-opacity="0.35" />
+                  <path d="m8 9.5 3 2.5-3 2.5" />
+                  <line x1="12.5" y1="14.5" x2="16" y2="14.5" />
+                </svg>
+                <span class="text-[8px] font-bold uppercase tracking-tight mt-0.5">Jumper</span>
+              </button>
+
+              <!-- Node 3 (Right-Bottom): Least-Privilege JIT -->
+              <button
+                type="button"
+                data-principle="jit"
+                class="principle-node absolute bottom-[22%] right-0 flex h-14 w-14 flex-col items-center justify-center rounded-full bg-gradient-to-br from-teal-500/25 via-[#0D1526] to-[#060B14] border border-teal-400/55 text-teal-300 shadow-lg shadow-teal-950/50 hover:scale-110 transition-all cursor-pointer"
+                title="Just-In-Time & Least Privilege"
+                aria-label="Just-In-Time and Least Privilege"
+              >
+                <svg class="h-5 w-5" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round">
+                  <circle cx="12" cy="12" r="9" />
+                  <polyline points="12 7 12 12 15 14" />
+                </svg>
+                <span class="text-[8px] font-bold uppercase tracking-tight mt-0.5">JIT</span>
+              </button>
+
+              <!-- Node 4 (Bottom): Immutable Audit Chain -->
+              <button
+                type="button"
+                data-principle="audit"
+                class="principle-node absolute bottom-0 left-1/2 -translate-x-1/2 flex h-14 w-14 flex-col items-center justify-center rounded-full bg-gradient-to-br from-emerald-500/25 via-[#0D1526] to-[#060B14] border border-emerald-400/55 text-emerald-300 shadow-lg shadow-emerald-950/50 hover:scale-110 transition-all cursor-pointer"
+                title="Immutable Audit Chain"
+                aria-label="Immutable Audit Chain"
+              >
+                <svg class="h-5 w-5" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round">
+                  <path d="M10 13a5 5 0 0 0 7.07 0l2.12-2.12a5 5 0 0 0-7.07-7.07l-1.06 1.06" />
+                  <path d="M14 11a5 5 0 0 0-7.07 0l-2.12 2.12a5 5 0 0 0 7.07 7.07l1.06-1.06" />
+                </svg>
+                <span class="text-[8px] font-bold uppercase tracking-tight mt-0.5">WORM</span>
+              </button>
+
+              <!-- Node 5 (Left-Bottom): Zero Standing Secrets -->
+              <button
+                type="button"
+                data-principle="vault"
+                class="principle-node absolute bottom-[22%] left-0 flex h-14 w-14 flex-col items-center justify-center rounded-full bg-gradient-to-br from-yellow-500/25 via-[#0D1526] to-[#060B14] border border-yellow-400/55 text-yellow-300 shadow-lg shadow-yellow-950/50 hover:scale-110 transition-all cursor-pointer"
+                title="Vaulted Credentials & Auto-Rotation"
+                aria-label="Vaulted Credentials and Auto-Rotation"
+              >
+                <svg class="h-5 w-5" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round">
+                  <rect x="3" y="11" width="18" height="11" rx="2" />
+                  <path d="M7 11V7a5 5 0 0 1 10 0v4" />
+                </svg>
+                <span class="text-[8px] font-bold uppercase tracking-tight mt-0.5">Vault</span>
+              </button>
+
+              <!-- Node 6 (Left-Top): Session Isolation -->
+              <button
+                type="button"
+                data-principle="isolate"
+                class="principle-node absolute top-[22%] left-0 flex h-14 w-14 flex-col items-center justify-center rounded-full bg-gradient-to-br from-emerald-500/25 via-[#0D1526] to-[#060B14] border border-emerald-400/55 text-emerald-300 shadow-lg shadow-emerald-950/50 hover:scale-110 transition-all cursor-pointer"
+                title="Protocol & Network Isolation"
+                aria-label="Protocol and Network Isolation"
+              >
+                <svg class="h-5 w-5" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round">
+                  <path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z" />
+                  <path d="m9 12 2 2 4-4" />
+                </svg>
+                <span class="text-[8px] font-bold uppercase tracking-tight mt-0.5">Isolate</span>
+              </button>
+            </div>
+
+            <!-- Live Selected Principle Detail Card -->
+            <div class="flex-1 w-full rounded-xl bg-[#060B14]/85 border border-emerald-500/25 p-4 flex flex-col justify-center min-h-[155px]">
+              <div class="flex items-center gap-2 mb-2">
+                <span id="principleBadge" class="inline-flex items-center rounded-full bg-yellow-500/15 border border-yellow-400/40 px-2.5 py-0.5 text-[10px] font-semibold uppercase tracking-wider text-yellow-300">
+                  Principle 01 · Governance
+                </span>
+              </div>
+              <h3 id="principleTitle" class="text-base font-bold text-white mb-1.5">
+                Dual-Control Break-Glass
+              </h3>
+              <p id="principleDesc" class="text-xs sm:text-sm text-slate-300 leading-relaxed mb-3">
+                Four-eyes approval required before the PAM Jump Server opens emergency sessions to production IFB core banking servers.
+              </p>
+              <div class="flex flex-wrap items-center gap-2 text-[10px] font-mono text-emerald-300">
+                <span id="principleTarget" class="rounded-md bg-emerald-500/10 border border-emerald-400/30 px-2 py-0.5">Target: IFB Core / CBS</span>
+                <span id="principleProto" class="rounded-md bg-slate-800/80 border border-slate-700 px-2 py-0.5 text-slate-300">Policy: Maker-Checker</span>
+              </div>
+            </div>
+          </div>
+        </div>
+
+        <!-- Compact System Bootstrapped Panel -->
+        <div class="obsidian-glass rounded-2xl overflow-hidden shadow-2xl shadow-black/60 border border-emerald-500/20">
+          <div class="h-1 w-full bg-gradient-to-r from-emerald-500 via-teal-400 to-yellow-400"></div>
+          <div class="p-4 sm:p-5">
+            <div class="flex flex-wrap items-center justify-between gap-3 mb-4">
+              <div class="flex items-center gap-3">
+                <!-- Glowing circular status indicator medallion -->
+                <div class="relative flex h-9 w-9 flex-shrink-0 items-center justify-center">
+                  <span class="animate-ping absolute inline-flex h-full w-full rounded-full bg-emerald-400/25 opacity-75"></span>
+                  <span class="relative flex h-9 w-9 items-center justify-center rounded-full bg-gradient-to-br from-yellow-500/20 to-emerald-500/20 border border-yellow-400/45 text-yellow-300 shadow-inner shadow-yellow-400/15">
+                    <svg class="h-4 w-4" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                      <path d="M21 2l-2 2m-7.61 7.61a5.5 5.5 0 1 1-7.778 7.778 5.5 5.5 0 0 1 7.777-7.777zm0 0L15.5 7.5m0 0l3 3L22 7l-3-3m-3.5 3.5L19 4" />
+                    </svg>
+                  </span>
+                </div>
+                <div class="flex flex-wrap items-center gap-2">
+                  <h3 class="text-xs sm:text-sm font-semibold text-white">System Bootstrapped</h3>
+                  <span class="inline-flex items-center gap-1.5 rounded-full bg-emerald-500/15 px-2.5 py-0.5 text-[10px] font-semibold text-emerald-300 border border-emerald-400/35 uppercase tracking-wider">
+                    <span class="h-1.5 w-1.5 rounded-full bg-emerald-400"></span>
+                    Clean Init
+                  </span>
+                </div>
+              </div>
+
+              <button
+                type="button"
+                id="autofillBtn"
+                class="inline-flex items-center gap-1.5 rounded-full bg-emerald-500/15 hover:bg-emerald-500/25 border border-emerald-400/40 px-3.5 py-1.5 text-xs font-semibold text-emerald-300 transition-all cursor-pointer shadow-sm shadow-emerald-950/50"
+              >
+                <svg class="h-3.5 w-3.5" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+                  <polyline points="9 11 12 14 22 4" />
+                  <path d="M21 12v7a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h11" />
+                </svg>
+                Autofill Credentials
+              </button>
+            </div>
+
+            <div class="grid grid-cols-1 sm:grid-cols-2 gap-3">
+              <!-- Username -->
+              <div class="group rounded-xl bg-[#060B14]/85 border border-slate-700/60 hover:border-emerald-400/40 px-3.5 py-2.5 flex items-center justify-between gap-2 transition-colors">
+                <div class="min-w-0 flex items-center gap-2.5">
+                  <span class="flex h-7 w-7 flex-shrink-0 items-center justify-center rounded-full bg-emerald-500/10 border border-emerald-400/30 text-emerald-300">
+                    <svg class="h-3.5 w-3.5" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+                      <path d="M20 21v-2a4 4 0 0 0-4-4H8a4 4 0 0 0-4 4v2" />
+                      <circle cx="12" cy="7" r="4" />
+                    </svg>
+                  </span>
+                  <div class="min-w-0">
+                    <span class="block text-[10px] font-medium uppercase tracking-wider text-slate-400">Bootstrap Admin</span>
+                    <span class="font-mono text-sm font-semibold text-white block truncate">admin</span>
+                  </div>
+                </div>
+                <button
+                  type="button"
+                  data-copy="admin"
+                  data-label="Username"
+                  class="copy-btn flex h-8 w-8 flex-shrink-0 items-center justify-center rounded-full text-slate-400 hover:text-emerald-300 hover:bg-emerald-500/15 border border-transparent hover:border-emerald-400/30 transition-all cursor-pointer"
+                  title="Copy username"
+                  aria-label="Copy username"
+                >
+                  <svg class="h-4 w-4" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">
+                    <rect x="9" y="9" width="13" height="13" rx="2" ry="2" />
+                    <path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1" />
+                  </svg>
+                </button>
+              </div>
+
+              <!-- Passphrase -->
+              <div class="group rounded-xl bg-[#060B14]/85 border border-slate-700/60 hover:border-yellow-400/40 px-3.5 py-2.5 flex items-center justify-between gap-2 transition-colors">
+                <div class="min-w-0 flex items-center gap-2.5">
+                  <span class="flex h-7 w-7 flex-shrink-0 items-center justify-center rounded-full bg-yellow-500/10 border border-yellow-400/30 text-yellow-300">
+                    <svg class="h-3.5 w-3.5" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+                      <rect x="3" y="11" width="18" height="11" rx="2" ry="2" />
+                      <path d="M7 11V7a5 5 0 0 1 10 0v4" />
+                    </svg>
+                  </span>
+                  <div class="min-w-0">
+                    <span class="block text-[10px] font-medium uppercase tracking-wider text-slate-400">Default Passphrase</span>
+                    <span class="font-mono text-sm font-semibold text-yellow-300 block truncate">CoreVault#2027</span>
+                  </div>
+                </div>
+                <button
+                  type="button"
+                  data-copy="CoreVault#2027"
+                  data-label="Passphrase"
+                  class="copy-btn flex h-8 w-8 flex-shrink-0 items-center justify-center rounded-full text-slate-400 hover:text-yellow-300 hover:bg-yellow-500/15 border border-transparent hover:border-yellow-400/30 transition-all cursor-pointer"
+                  title="Copy passphrase"
+                  aria-label="Copy passphrase"
+                >
+                  <svg class="h-4 w-4" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">
+                    <rect x="9" y="9" width="13" height="13" rx="2" ry="2" />
+                    <path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1" />
+                  </svg>
+                </button>
+              </div>
+            </div>
+          </div>
+        </div>
+      </div>
+
+      <!-- Subtle bottom compliance line with circular badge icons -->
+      <div class="relative z-10 mt-8 pt-4 border-t border-slate-800/80 flex flex-wrap items-center justify-between gap-3 text-[11px] text-slate-300 font-mono">
+        <div class="inline-flex items-center gap-2">
+          <span class="flex h-6 w-6 items-center justify-center rounded-full bg-yellow-500/15 border border-yellow-400/40 text-yellow-300">
+            <svg class="h-3.5 w-3.5" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+              <rect x="4" y="4" width="16" height="16" rx="2" />
+              <rect x="9" y="9" width="6" height="6" />
+              <path d="M9 1v3M15 1v3M9 20v3M15 20v3M20 9h3M20 14h3M1 9h3M1 14h3" />
+            </svg>
+          </span>
+          <span>FIPS 140-3 Level 3 HSM Backed</span>
+        </div>
+
+        <div class="inline-flex items-center gap-2 text-emerald-300">
+          <span class="flex h-6 w-6 items-center justify-center rounded-full bg-emerald-500/15 border border-emerald-400/40 text-emerald-300">
+            <svg class="h-3.5 w-3.5" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+              <path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z" />
+              <path d="m9 12 2 2 4-4" />
+            </svg>
+          </span>
+          <span>ISO 27001 · PCI DSS 4.0 · NBE</span>
+        </div>
+      </div>
+    </section>
+
+    <!-- ==================== RIGHT PANEL: Zero-Trust Sign In Form ==================== -->
+    <section class="relative w-full lg:w-[46%] xl:w-[44%] ambient-right flex items-center justify-center p-6 sm:p-10 xl:p-14">
+      <div class="w-full max-w-md">
+        <div class="obsidian-glass rounded-2xl shadow-2xl shadow-black/80 overflow-hidden border border-emerald-500/20">
+          <div class="h-1 w-full bg-gradient-to-r from-emerald-500 via-teal-400 to-yellow-400"></div>
+          <div class="p-6 sm:p-8">
+            <div class="mb-6">
+              <div class="inline-flex items-center gap-1.5 rounded-full bg-emerald-500/10 border border-emerald-400/30 px-2.5 py-0.5 text-[11px] font-semibold text-emerald-300 mb-3">
+                <svg class="h-3.5 w-3.5" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                  <rect x="3" y="11" width="18" height="11" rx="2" ry="2" />
+                  <path d="M7 11V7a5 5 0 0 1 10 0v4" />
+                </svg>
+                Sovereign Enclave Login
+              </div>
+              <h2 class="text-2xl font-bold tracking-tight text-white">Secure Sign In</h2>
+              <p class="text-xs sm:text-sm text-slate-400 mt-1">
+                Authenticate with your bootstrap admin account or RBAC-scoped identity.
+              </p>
+            </div>
+
+            <!-- Role Scope Pill Selector -->
+            <div class="mb-5">
+              <span class="block text-[11px] font-semibold uppercase tracking-wider text-slate-400 mb-2">Role Scope</span>
+              <div class="grid grid-cols-3 gap-1.5 rounded-xl bg-[#060B14]/90 p-1 border border-slate-700/60">
+                <button type="button" data-role="Super Admin" class="role-pill rounded-lg py-1.5 px-2 text-[11px] font-semibold transition-all bg-emerald-500/20 text-emerald-300 border border-emerald-400/40 cursor-pointer">Super Admin</button>
+                <button type="button" data-role="Operator" class="role-pill rounded-lg py-1.5 px-2 text-[11px] font-semibold transition-all text-slate-400 hover:text-white border border-transparent cursor-pointer">Operator</button>
+                <button type="button" data-role="Auditor" class="role-pill rounded-lg py-1.5 px-2 text-[11px] font-semibold transition-all text-slate-400 hover:text-white border border-transparent cursor-pointer">Auditor</button>
+              </div>
+            </div>
+
+            <!-- Inline Error Banner -->
+            <div id="errorBanner" class="hidden mb-4 rounded-xl bg-red-950/60 border border-red-500/40 p-3 flex items-start gap-2.5 animate-fade-in" role="alert">
+              <svg class="h-4 w-4 text-red-400 flex-shrink-0 mt-0.5" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+                <circle cx="12" cy="12" r="10" />
+                <line x1="12" y1="8" x2="12" y2="12" />
+                <line x1="12" y1="16" x2="12.01" y2="16" />
+              </svg>
+              <p id="errorMessage" class="text-xs text-red-200 leading-snug"></p>
+            </div>
+
+            <!-- Login Form -->
+            <form id="loginForm" class="space-y-4" novalidate>
+              <!-- Username -->
+              <div>
+                <label for="username" class="block text-xs font-semibold uppercase tracking-wider text-slate-300 mb-1.5">Username</label>
+                <input
+                  type="text"
+                  id="username"
+                  name="username"
+                  value="admin"
+                  autocomplete="username"
+                  required
+                  class="w-full rounded-xl bg-[#060B14]/90 border border-slate-700/70 hover:border-emerald-400/50 focus:border-emerald-400 px-3.5 py-2.5 text-sm font-mono text-white placeholder-slate-500 transition-colors"
+                  placeholder="Enter username"
+                />
+              </div>
+
+              <!-- Passphrase -->
+              <div>
+                <label for="passphrase" class="block text-xs font-semibold uppercase tracking-wider text-slate-300 mb-1.5">Passphrase</label>
+                <div class="relative">
+                  <input
+                    type="password"
+                    id="passphrase"
+                    name="passphrase"
+                    value="CoreVault#2027"
+                    autocomplete="current-password"
+                    required
+                    class="w-full rounded-xl bg-[#060B14]/90 border border-slate-700/70 hover:border-emerald-400/50 focus:border-emerald-400 pl-3.5 pr-10 py-2.5 text-sm font-mono text-white placeholder-slate-500 transition-colors"
+                    placeholder="••••••••••••"
+                  />
+                  <button
+                    type="button"
+                    id="togglePassBtn"
+                    class="absolute inset-y-0 right-0 flex items-center pr-3 text-slate-400 hover:text-emerald-300 transition-colors cursor-pointer"
+                    aria-label="Toggle passphrase visibility"
+                  >
+                    <svg id="eyeOpen" class="h-4 w-4" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">
+                      <path d="M1 12s4-8 11-8 11 8 11 8-4 8-11 8-11-8-11-8z" />
+                      <circle cx="12" cy="12" r="3" />
+                    </svg>
+                    <svg id="eyeClosed" class="h-4 w-4 hidden" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">
+                      <path d="M17.94 17.94A10.07 10.07 0 0 1 12 20c-7 0-11-8-11-8a18.45 18.45 0 0 1 5.06-5.94M9.9 4.24A9.12 9.12 0 0 1 12 4c7 0 11 8 11 8a18.5 18.5 0 0 1-2.16 3.19m-6.72-1.07a3 3 0 1 1-4.24-4.24" />
+                      <line x1="1" y1="1" x2="23" y2="23" />
+                    </svg>
+                  </button>
+                </div>
+              </div>
+
+              <!-- Optional JIT Change / Ticket ID -->
+              <div>
+                <div class="flex items-center justify-between mb-1.5">
+                  <label for="ticketId" class="block text-xs font-semibold uppercase tracking-wider text-slate-300">JIT Ticket ID</label>
+                  <span class="text-[10px] text-slate-500 font-mono">Optional</span>
+                </div>
+                <input
+                  type="text"
+                  id="ticketId"
+                  name="ticketId"
+                  class="w-full rounded-xl bg-[#060B14]/90 border border-slate-700/70 hover:border-emerald-400/50 focus:border-emerald-400 px-3.5 py-2.5 text-sm font-mono text-white placeholder-slate-500 transition-colors"
+                  placeholder="CHG-2027-0491"
+                />
+              </div>
+
+              <!-- MFA Verification Switcher -->
+              <div class="pt-1">
+                <span class="block text-xs font-semibold uppercase tracking-wider text-slate-300 mb-2">Multi-Factor Verification</span>
+                <div class="grid grid-cols-2 gap-1 rounded-xl bg-[#060B14]/90 p-1 border border-slate-700/60 mb-3">
+                  <button type="button" id="tabTotp" class="rounded-lg py-2 px-3 text-xs font-semibold transition-all bg-emerald-500/20 text-emerald-300 border border-emerald-400/40 cursor-pointer">
+                    Authenticator (TOTP)
+                  </button>
+                  <button type="button" id="tabFido2" class="rounded-lg py-2 px-3 text-xs font-semibold transition-all text-slate-400 hover:text-white border border-transparent cursor-pointer">
+                    Hardware Key (FIDO2)
+                  </button>
+                </div>
+
+                <!-- 6-Box Auto-Advancing TOTP -->
+                <div id="panelTotp">
+                  <div class="grid grid-cols-6 gap-2 mb-2">
+                    <input type="text" inputmode="numeric" maxlength="1" value="8" class="totp-box w-full h-11 rounded-xl bg-[#060B14]/90 border border-slate-700/70 focus:border-emerald-400 text-center font-mono text-lg font-semibold text-emerald-300" aria-label="TOTP digit 1" />
+                    <input type="text" inputmode="numeric" maxlength="1" value="4" class="totp-box w-full h-11 rounded-xl bg-[#060B14]/90 border border-slate-700/70 focus:border-emerald-400 text-center font-mono text-lg font-semibold text-emerald-300" aria-label="TOTP digit 2" />
+                    <input type="text" inputmode="numeric" maxlength="1" value="1" class="totp-box w-full h-11 rounded-xl bg-[#060B14]/90 border border-slate-700/70 focus:border-emerald-400 text-center font-mono text-lg font-semibold text-emerald-300" aria-label="TOTP digit 3" />
+                    <input type="text" inputmode="numeric" maxlength="1" value="9" class="totp-box w-full h-11 rounded-xl bg-[#060B14]/90 border border-slate-700/70 focus:border-emerald-400 text-center font-mono text-lg font-semibold text-emerald-300" aria-label="TOTP digit 4" />
+                    <input type="text" inputmode="numeric" maxlength="1" value="2" class="totp-box w-full h-11 rounded-xl bg-[#060B14]/90 border border-slate-700/70 focus:border-emerald-400 text-center font-mono text-lg font-semibold text-emerald-300" aria-label="TOTP digit 5" />
+                    <input type="text" inputmode="numeric" maxlength="1" value="0" class="totp-box w-full h-11 rounded-xl bg-[#060B14]/90 border border-slate-700/70 focus:border-emerald-400 text-center font-mono text-lg font-semibold text-emerald-300" aria-label="TOTP digit 6" />
+                  </div>
+                  <div class="flex items-center justify-between text-[11px] text-slate-400 px-0.5">
+                    <span>Demo code: <strong class="font-mono text-slate-200">841920</strong></span>
+                    <button type="button" id="fillTotpBtn" class="text-emerald-400 hover:text-emerald-300 font-medium transition-colors cursor-pointer">
+                      Use demo code
+                    </button>
+                  </div>
+                </div>
+
+                <!-- FIDO2 Panel -->
+                <div id="panelFido2" class="hidden">
+                  <div id="fidoCard" class="rounded-xl bg-[#060B14]/90 border border-slate-700/70 p-4 flex flex-col items-center text-center transition-colors">
+                    <div class="mb-2 flex h-10 w-10 items-center justify-center rounded-full bg-yellow-500/15 border border-yellow-400/40 text-yellow-300">
+                      <svg class="h-5 w-5" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">
+                        <path d="M12 10a2 2 0 0 0-2 2c0 1.02-.1 2.51-.26 4" />
+                        <path d="M14 13.12c0 2.38 0 6.38-1 8.88" />
+                        <path d="M2 12a10 10 0 0 1 18-6" />
+                        <path d="M9 6.8a6 6 0 0 1 9 5.2v2" />
+                      </svg>
+                    </div>
+                    <p id="fidoStatusText" class="text-xs font-medium text-slate-300 mb-3">
+                      Insert FIDO2 / HSM security key and touch sensor
+                    </p>
+                    <button type="button" id="simulateFidoBtn" class="inline-flex items-center gap-1.5 rounded-lg bg-yellow-500/15 hover:bg-yellow-500/25 border border-yellow-400/40 px-4 py-1.5 text-xs font-semibold text-yellow-300 transition-all cursor-pointer">
+                      Simulate Hardware Touch
+                    </button>
+                  </div>
+                </div>
+              </div>
+
+              <!-- Submit -->
+              <button
+                type="submit"
+                class="w-full btn-emerald rounded-xl text-[#04120C] font-bold text-sm py-3 mt-2 transition-all cursor-pointer"
+              >
+                Initiate Zero-Trust Session
+              </button>
+            </form>
+          </div>
+        </div>
+      </div>
+    </section>
+  </main>
+
+  <!-- ==================== 4. ANIMATED ZERO-TRUST HANDSHAKE MODAL ==================== -->
+  <div id="handshakeModal" class="hidden fixed inset-0 z-50 flex items-center justify-center p-4 bg-[#060B14]/85 backdrop-blur-md animate-fade-in" role="dialog" aria-modal="true" aria-labelledby="modalTitle">
+    <div class="obsidian-glass w-full max-w-md rounded-2xl shadow-2xl shadow-black/90 overflow-hidden animate-slide-up">
+      <div class="h-1.5 w-full bg-gradient-to-r from-emerald-500 via-emerald-400 to-yellow-400"></div>
+      <div class="p-6 sm:p-7">
+        <div class="flex items-center gap-3 mb-5">
+          <div class="flex h-10 w-10 items-center justify-center rounded-xl bg-emerald-500/15 border border-emerald-400/40 text-emerald-400">
+            <svg class="h-5 w-5" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round">
+              <path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z" />
+              <path d="m9 12 2 2 4-4" />
+            </svg>
+          </div>
+          <div>
+            <h3 id="modalTitle" class="text-lg font-bold text-white">Zero-Trust Handshake</h3>
+            <p id="modalSubtitle" class="text-xs text-emerald-400 font-medium">Establishing sovereign enclave tunnel...</p>
+          </div>
+        </div>
+
+        <!-- Animated Steps -->
+        <div class="space-y-3 mb-5">
+          <div id="step1" class="flex items-center justify-between rounded-xl bg-[#060B14]/90 border border-slate-700/60 px-3.5 py-2.5 text-xs transition-colors">
+            <span class="text-slate-300 font-medium">1. Verifying RBAC Scope</span>
+            <span class="step-status font-mono text-slate-500">Pending</span>
+          </div>
+          <div id="step2" class="flex items-center justify-between rounded-xl bg-[#060B14]/90 border border-slate-700/60 px-3.5 py-2.5 text-xs transition-colors">
+            <span class="text-slate-300 font-medium">2. Validating HSM / MFA Attestation</span>
+            <span class="step-status font-mono text-slate-500">Pending</span>
+          </div>
+          <div id="step3" class="flex items-center justify-between rounded-xl bg-[#060B14]/90 border border-slate-700/60 px-3.5 py-2.5 text-xs transition-colors">
+            <span class="text-slate-300 font-medium">3. Initializing WORM Session Recorder</span>
+            <span class="step-status font-mono text-slate-500">Pending</span>
+          </div>
+        </div>
+
+        <!-- Mock Signed JWT Badge (Revealed on completion) -->
+        <div id="jwtResult" class="hidden rounded-xl bg-emerald-950/35 border border-emerald-500/35 p-3.5 mb-5 space-y-1.5 text-xs animate-fade-in">
+          <div class="flex items-center justify-between">
+            <span class="text-emerald-300 font-semibold">Signed JWT Issued (ES384)</span>
+            <span class="rounded bg-yellow-500/15 border border-yellow-400/30 px-2 py-0.5 font-mono text-[10px] text-yellow-300">TTL: 10m</span>
+          </div>
+          <div class="font-mono text-[11px] text-slate-300 break-all" id="jwtMeta">
+            sub=admin · scope=Super Admin · mfa=TOTP
+          </div>
+        </div>
+
+        <!-- Action Button -->
+        <button
+          type="button"
+          id="enterConsoleBtn"
+          disabled
+          class="w-full rounded-xl bg-slate-800 border border-slate-700 text-slate-500 font-bold text-sm py-3 transition-all cursor-not-allowed"
+        >
+          Authenticating...
+        </button>
+      </div>
+    </div>
+  </div>
+
+  <!-- Toast Notification -->
+  <div id="toast" class="pointer-events-none fixed bottom-6 right-6 z-50 flex items-center gap-2 rounded-xl bg-[#0D1526] border border-emerald-400/40 px-4 py-2.5 text-xs font-semibold text-white shadow-2xl opacity-0 translate-y-3 transition-all duration-200" role="status" aria-live="polite">
+    <svg class="h-4 w-4 text-emerald-400" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round">
+      <polyline points="20 6 9 17 4 12" />
+    </svg>
+    <span id="toastText">Copied</span>
+  </div>
+
+  <!-- ==================== INTERACTIVE JAVASCRIPT ==================== -->
+  <script>
+    (function () {
+      // Live UTC / EAT Clock
+      const clockUtc = document.getElementById('liveClockUtc');
+      const clockEat = document.getElementById('liveClockEat');
+      function updateClocks() {
+        const now = new Date();
+        const pad = (n) => String(n).padStart(2, '0');
+        const utc = `${pad(now.getUTCHours())}:${pad(now.getUTCMinutes())}:${pad(now.getUTCSeconds())} UTC`;
+        const eatHours = (now.getUTCHours() + 3) % 24;
+        const eat = `${pad(eatHours)}:${pad(now.getUTCMinutes())}:${pad(now.getUTCSeconds())} EAT`;
+        clockUtc.textContent = utc;
+        clockEat.textContent = eat;
+      }
+      updateClocks();
+      setInterval(updateClocks, 1000);
+
+      // Circular PAM Principles Hub Interaction (IFB & PAM Jumper)
+      const principlesData = {
+        dual: {
+          badge: 'Principle 01 · Governance',
+          badgeClass: 'inline-flex items-center rounded-full bg-yellow-500/15 border border-yellow-400/40 px-2.5 py-0.5 text-[10px] font-semibold uppercase tracking-wider text-yellow-300',
+          title: 'Dual-Control Break-Glass',
+          desc: 'Four-eyes approval required before the PAM Jump Server opens emergency sessions to production IFB core banking servers.',
+          target: 'Target: IFB Core / CBS',
+          proto: 'Policy: Maker-Checker',
+        },
+        jump: {
+          badge: 'Principle 02 · Access Broker',
+          badgeClass: 'inline-flex items-center rounded-full bg-emerald-500/15 border border-emerald-400/40 px-2.5 py-0.5 text-[10px] font-semibold uppercase tracking-wider text-emerald-300',
+          title: 'Ephemeral Jump Brokering',
+          desc: 'Admins never reach IFB servers directly. All SSH, RDP, Oracle/PostgreSQL & K8s sessions are proxied through an isolated, recorded PAM Jumper.',
+          target: 'Target: SSH · RDP · DB · K8s',
+          proto: 'Mode: Live WORM Recording',
+        },
+        jit: {
+          badge: 'Principle 03 · Least Privilege',
+          badgeClass: 'inline-flex items-center rounded-full bg-teal-500/15 border border-teal-400/40 px-2.5 py-0.5 text-[10px] font-semibold uppercase tracking-wider text-teal-300',
+          title: 'Just-In-Time (JIT) Elevation',
+          desc: 'Zero standing privileges on IFB ledgers. Access is granted strictly for the approved Change Ticket duration and automatically revoked.',
+          target: 'Target: IFB Ledgers & APIs',
+          proto: 'TTL: Ticket-Scoped',
+        },
+        audit: {
+          badge: 'Principle 04 · Compliance',
+          badgeClass: 'inline-flex items-center rounded-full bg-emerald-500/15 border border-emerald-400/40 px-2.5 py-0.5 text-[10px] font-semibold uppercase tracking-wider text-emerald-300',
+          title: 'Immutable Audit Chain',
+          desc: 'Every command, SQL query, and video replay is cryptographically signed in a SHA-256 hash-linked ledger aligned with ISO 27001, PCI DSS & NBE.',
+          target: 'Target: All Jump Sessions',
+          proto: 'Integrity: SHA-256 WORM',
+        },
+        vault: {
+          badge: 'Principle 05 · Secret Hygiene',
+          badgeClass: 'inline-flex items-center rounded-full bg-yellow-500/15 border border-yellow-400/40 px-2.5 py-0.5 text-[10px] font-semibold uppercase tracking-wider text-yellow-300',
+          title: 'Vaulted Secrets & Rotation',
+          desc: 'Root and DB passwords for IFB servers are injected directly by the PAM Jumper and automatically rotated after every check-in.',
+          target: 'Target: Root / SYSDBA Keys',
+          proto: 'Rotation: Post-Session',
+        },
+        isolate: {
+          badge: 'Principle 06 · Segmentation',
+          badgeClass: 'inline-flex items-center rounded-full bg-emerald-500/15 border border-emerald-400/40 px-2.5 py-0.5 text-[10px] font-semibold uppercase tracking-wider text-emerald-300',
+          title: 'Network & Protocol Isolation',
+          desc: 'IFB banking servers accept inbound management traffic exclusively from the hardened PAM Jump enclave inside the secure VLAN.',
+          target: 'Target: IFB Secure VLAN',
+          proto: 'Control: Zero Direct SSH/RDP',
+        },
+      };
+
+      const pBadge = document.getElementById('principleBadge');
+      const pTitle = document.getElementById('principleTitle');
+      const pDesc = document.getElementById('principleDesc');
+      const pTarget = document.getElementById('principleTarget');
+      const pProto = document.getElementById('principleProto');
+      const pNodes = document.querySelectorAll('.principle-node');
+
+      function selectPrinciple(key) {
+        const d = principlesData[key];
+        if (!d) return;
+        pBadge.className = d.badgeClass;
+        pBadge.textContent = d.badge;
+        pTitle.textContent = d.title;
+        pDesc.textContent = d.desc;
+        pTarget.textContent = d.target;
+        pProto.textContent = d.proto;
+        pNodes.forEach((n) => {
+          const active = n.dataset.principle === key;
+          n.classList.toggle('ring-2', active);
+          n.classList.toggle('ring-emerald-300', active);
+          n.classList.toggle('scale-110', active);
+        });
+      }
+      pNodes.forEach((node) => {
+        node.addEventListener('click', () => selectPrinciple(node.dataset.principle));
+        node.addEventListener('mouseenter', () => selectPrinciple(node.dataset.principle));
+      });
+
+      // State
+      let selectedRole = 'Super Admin';
+      let activeMfa = 'totp';
+      let fidoVerified = false;
+      let toastTimer = null;
+
+      // Toast helper
+      const toast = document.getElementById('toast');
+      const toastText = document.getElementById('toastText');
+      function showToast(msg) {
+        toastText.textContent = msg;
+        toast.classList.remove('opacity-0', 'translate-y-3');
+        toast.classList.add('opacity-100', 'translate-y-0');
+        clearTimeout(toastTimer);
+        toastTimer = setTimeout(() => {
+          toast.classList.remove('opacity-100', 'translate-y-0');
+          toast.classList.add('opacity-0', 'translate-y-3');
+        }, 2000);
+      }
+
+      // Copy buttons
+      document.querySelectorAll('.copy-btn').forEach((btn) => {
+        btn.addEventListener('click', () => {
+          const el = document.createElement('textarea');
+          el.value = btn.dataset.copy;
+          el.style.position = 'fixed';
+          el.style.opacity = '0';
+          document.body.appendChild(el);
+          el.select();
+          try {
+            document.execCommand('copy');
+            showToast(`${btn.dataset.label} copied`);
+          } finally {
+            document.body.removeChild(el);
+          }
+        });
+      });
+
+      // Role Scope Pill Selector
+      const rolePills = document.querySelectorAll('.role-pill');
+      rolePills.forEach((pill) => {
+        pill.addEventListener('click', () => {
+          selectedRole = pill.dataset.role;
+          rolePills.forEach((p) => {
+            const active = p === pill;
+            p.className = active
+              ? 'role-pill rounded-lg py-1.5 px-2 text-[11px] font-semibold transition-all bg-emerald-500/20 text-emerald-300 border border-emerald-400/40 cursor-pointer'
+              : 'role-pill rounded-lg py-1.5 px-2 text-[11px] font-semibold transition-all text-slate-400 hover:text-white border border-transparent cursor-pointer';
+          });
+        });
+      });
+
+      // Passphrase show/hide
+      const passphraseInput = document.getElementById('passphrase');
+      const togglePassBtn = document.getElementById('togglePassBtn');
+      const eyeOpen = document.getElementById('eyeOpen');
+      const eyeClosed = document.getElementById('eyeClosed');
+      togglePassBtn.addEventListener('click', () => {
+        const isPwd = passphraseInput.type === 'password';
+        passphraseInput.type = isPwd ? 'text' : 'password';
+        eyeOpen.classList.toggle('hidden', isPwd);
+        eyeClosed.classList.toggle('hidden', !isPwd);
+      });
+
+      // Autofill
+      const usernameInput = document.getElementById('username');
+      document.getElementById('autofillBtn').addEventListener('click', () => {
+        usernameInput.value = 'admin';
+        passphraseInput.value = 'CoreVault#2027';
+        showToast('Bootstrap credentials autofilled');
+        hideError();
+      });
+
+      // 6-digit Auto-Advancing TOTP Boxes
+      const totpBoxes = Array.from(document.querySelectorAll('.totp-box'));
+      totpBoxes.forEach((box, idx) => {
+        box.addEventListener('input', (e) => {
+          const val = e.target.value.replace(/\D/g, '');
+          box.value = val.slice(-1);
+          if (val && idx < totpBoxes.length - 1) {
+            totpBoxes[idx + 1].focus();
+          }
+          hideError();
+        });
+        box.addEventListener('keydown', (e) => {
+          if (e.key === 'Backspace' && !box.value && idx > 0) {
+            totpBoxes[idx - 1].focus();
+          }
+        });
+      });
+
+      document.getElementById('fillTotpBtn').addEventListener('click', () => {
+        '841920'.split('').forEach((d, i) => (totpBoxes[i].value = d));
+        showToast('Demo TOTP code applied');
+        hideError();
+      });
+
+      // MFA Tab Switcher
+      const tabTotp = document.getElementById('tabTotp');
+      const tabFido2 = document.getElementById('tabFido2');
+      const panelTotp = document.getElementById('panelTotp');
+      const panelFido2 = document.getElementById('panelFido2');
+      function switchMfa(mode) {
+        activeMfa = mode;
+        const isTotp = mode === 'totp';
+        tabTotp.className = isTotp
+          ? 'rounded-lg py-2 px-3 text-xs font-semibold transition-all bg-emerald-500/20 text-emerald-300 border border-emerald-400/40 cursor-pointer'
+          : 'rounded-lg py-2 px-3 text-xs font-semibold transition-all text-slate-400 hover:text-white border border-transparent cursor-pointer';
+        tabFido2.className = !isTotp
+          ? 'rounded-lg py-2 px-3 text-xs font-semibold transition-all bg-yellow-500/15 text-yellow-300 border border-yellow-400/40 cursor-pointer'
+          : 'rounded-lg py-2 px-3 text-xs font-semibold transition-all text-slate-400 hover:text-white border border-transparent cursor-pointer';
+        panelTotp.classList.toggle('hidden', !isTotp);
+        panelFido2.classList.toggle('hidden', isTotp);
+        hideError();
+      }
+      tabTotp.addEventListener('click', () => switchMfa('totp'));
+      tabFido2.addEventListener('click', () => switchMfa('fido2'));
+
+      // FIDO2 touch simulation
+      const simulateFidoBtn = document.getElementById('simulateFidoBtn');
+      const fidoStatusText = document.getElementById('fidoStatusText');
+      const fidoCard = document.getElementById('fidoCard');
+      simulateFidoBtn.addEventListener('click', () => {
+        if (fidoVerified) return;
+        simulateFidoBtn.disabled = true;
+        simulateFidoBtn.textContent = 'Attesting HSM key...';
+        setTimeout(() => {
+          fidoVerified = true;
+          fidoCard.classList.add('border-emerald-400/50', 'bg-emerald-950/20');
+          fidoStatusText.textContent = 'FIDO2 hardware attestation verified';
+          fidoStatusText.className = 'text-xs font-semibold text-emerald-300 mb-3';
+          simulateFidoBtn.className = 'inline-flex items-center gap-1.5 rounded-lg bg-emerald-500/15 border border-emerald-400/40 px-4 py-1.5 text-xs font-semibold text-emerald-300 cursor-default';
+          simulateFidoBtn.textContent = 'Verified';
+          hideError();
+        }, 650);
+      });
+
+      // Error helpers
+      const errorBanner = document.getElementById('errorBanner');
+      const errorMessage = document.getElementById('errorMessage');
+      function showError(msg) {
+        errorMessage.textContent = msg;
+        errorBanner.classList.remove('hidden');
+      }
+      function hideError() {
+        errorBanner.classList.add('hidden');
+      }
+
+      // Handshake Modal Simulation
+      const handshakeModal = document.getElementById('handshakeModal');
+      const enterConsoleBtn = document.getElementById('enterConsoleBtn');
+      const jwtResult = document.getElementById('jwtResult');
+      const jwtMeta = document.getElementById('jwtMeta');
+      const modalSubtitle = document.getElementById('modalSubtitle');
+      const steps = [document.getElementById('step1'), document.getElementById('step2'), document.getElementById('step3')];
+
+      function resetModal() {
+        steps.forEach((s) => {
+          s.className = 'flex items-center justify-between rounded-xl bg-[#060B14]/90 border border-slate-700/60 px-3.5 py-2.5 text-xs transition-colors';
+          const status = s.querySelector('.step-status');
+          status.textContent = 'Pending';
+          status.className = 'step-status font-mono text-slate-500';
+        });
+        jwtResult.classList.add('hidden');
+        modalSubtitle.textContent = 'Establishing sovereign enclave tunnel...';
+        enterConsoleBtn.disabled = true;
+        enterConsoleBtn.textContent = 'Authenticating...';
+        enterConsoleBtn.className = 'w-full rounded-xl bg-slate-800 border border-slate-700 text-slate-500 font-bold text-sm py-3 transition-all cursor-not-allowed';
+      }
+
+      function markStepDone(el) {
+        el.className = 'flex items-center justify-between rounded-xl bg-emerald-950/30 border border-emerald-500/40 px-3.5 py-2.5 text-xs transition-colors';
+        const status = el.querySelector('.step-status');
+        status.textContent = 'Verified';
+        status.className = 'step-status font-mono font-semibold text-emerald-400';
+      }
+
+      document.getElementById('loginForm').addEventListener('submit', (e) => {
+        e.preventDefault();
+        hideError();
+
+        const user = usernameInput.value.trim();
+        const pass = passphraseInput.value;
+        const totpVal = totpBoxes.map((b) => b.value).join('');
+        const ticket = document.getElementById('ticketId').value.trim();
+
+        if (!user) return showError('Username is required.');
+        if (pass !== 'CoreVault#2027') return showError('Invalid passphrase. Use CoreVault#2027 or click Autofill Credentials.');
+        if (activeMfa === 'totp' && totpVal.length !== 6) return showError('Please enter all 6 digits of the TOTP code.');
+        if (activeMfa === 'fido2' && !fidoVerified) return showError('Please simulate your FIDO2 hardware key touch first.');
+
+        resetModal();
+        handshakeModal.classList.remove('hidden');
+
+        setTimeout(() => markStepDone(steps[0]), 450);
+        setTimeout(() => markStepDone(steps[1]), 1050);
+        setTimeout(() => {
+          markStepDone(steps[2]);
+          modalSubtitle.textContent = 'All zero-trust checks passed';
+          jwtMeta.textContent = `sub=${user} · scope=${selectedRole} · mfa=${activeMfa.toUpperCase()}${ticket ? ` · ticket=${ticket}` : ''}`;
+          jwtResult.classList.remove('hidden');
+          enterConsoleBtn.disabled = false;
+          enterConsoleBtn.textContent = 'Enter PAM Console';
+          enterConsoleBtn.className = 'w-full btn-emerald rounded-xl text-[#04120C] font-bold text-sm py-3 transition-all cursor-pointer';
+        }, 1650);
+      });
+
+      enterConsoleBtn.addEventListener('click', () => {
+        if (!enterConsoleBtn.disabled) {
+          handshakeModal.classList.add('hidden');
+          showToast(`Signed in as ${usernameInput.value.trim()} (${selectedRole})`);
+        }
+      });
+    })();
+  </script>
+</body>
+</html>

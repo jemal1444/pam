@@ -26,6 +26,52 @@ function formatMmSs(totalSec: number): string {
   return `${String(Math.floor(s / 60)).padStart(2, '0')}:${String(s % 60).padStart(2, '0')}`;
 }
 
+export function TerminalWatermarkOverlay({
+  operator,
+  sessionId,
+}: {
+  operator: string;
+  sessionId: string;
+}) {
+  const [utcNow, setUtcNow] = useState(() => new Date().toISOString().slice(0, 19).replace('T', ' ') + ' UTC');
+
+  useEffect(() => {
+    const id = window.setInterval(() => {
+      setUtcNow(new Date().toISOString().slice(0, 19).replace('T', ' ') + ' UTC');
+    }, 1000);
+    return () => window.clearInterval(id);
+  }, []);
+
+  const stamp = `${operator} · ${sessionId} · ${utcNow}`;
+  const tiles = [0, 1, 2, 3, 4, 5, 6, 7, 8];
+
+  return (
+    <>
+      <div
+        aria-hidden="true"
+        className="pointer-events-none select-none absolute inset-0 overflow-hidden z-10"
+      >
+        <div className="w-[150%] h-[150%] -ml-[25%] -mt-[20%] grid grid-cols-3 gap-y-16 gap-x-8 items-center justify-items-center -rotate-18 opacity-[0.14]">
+          {tiles.map((idx) => (
+            <div
+              key={idx}
+              className="font-mono text-[11px] font-semibold tracking-wider text-cyan-200 whitespace-nowrap uppercase"
+            >
+              {stamp}
+            </div>
+          ))}
+        </div>
+      </div>
+      <div
+        aria-hidden="true"
+        className="pointer-events-none select-none absolute bottom-2.5 right-3 z-20 px-2.5 py-1 rounded bg-[#050912]/80 border border-cyan-500/30 font-mono text-[10px] text-cyan-200/85 tracking-wide"
+      >
+        {operator} · {utcNow}
+      </div>
+    </>
+  );
+}
+
 export function SessionReplayModal({
   session,
   currentOperator,
@@ -254,36 +300,39 @@ export function SessionReplayModal({
         <div className="flex-1 grid grid-cols-1 lg:grid-cols-12 overflow-hidden">
           {/* Terminal Pane */}
           <div className="lg:col-span-8 flex flex-col border-b lg:border-b-0 lg:border-r border-[#1f3152] overflow-hidden">
-            <div className="terminal-screen flex-1 p-5 overflow-y-auto text-[13px] leading-relaxed">
-              <div className="text-slate-400 mb-3 text-xs font-mono">
-                Gateway: {localSession.gatewayNode} · Source: {localSession.sourceIp} · Watermark: {localSession.watermarked ? `${localSession.user} / ${localSession.sourceIp}` : 'Off'}
-              </div>
-              {visibleCommands.map((cmd, idx) => (
-                <div key={idx} className="mb-4">
-                  <div className="flex flex-wrap items-center gap-2">
-                    <span className="text-emerald-400">[{cmd.timestamp}]</span>
-                    <span className="text-cyan-300">{localSession.user}@{localSession.target}:~$</span>
-                    <span className="text-white font-semibold">{cmd.command}</span>
-                    {cmd.flagged && (
-                      <span className="inline-flex items-center gap-1 text-xs text-rose-300 bg-rose-950/70 border border-rose-700/70 px-2 py-0.5 rounded">
-                        <AlertTriangle size={12} /> {cmd.flagReason || 'Flagged'}
-                      </span>
-                    )}
-                  </div>
-                  <pre
-                    className={`mt-1.5 whitespace-pre-wrap pl-3 ${
-                      cmd.flagged
-                        ? 'text-rose-200 bg-rose-950/40 rounded-lg p-2.5 border border-rose-900/70'
-                        : 'text-slate-300'
-                    }`}
-                  >
-                    {cmd.output}
-                  </pre>
+            <div className="relative flex-1 overflow-hidden flex flex-col">
+              <TerminalWatermarkOverlay operator={currentOperator} sessionId={localSession.id} />
+              <div className="terminal-screen relative z-0 flex-1 p-5 overflow-y-auto text-[13px] leading-relaxed">
+                <div className="text-slate-400 mb-3 text-xs font-mono">
+                  Gateway: {localSession.gatewayNode} · Source: {localSession.sourceIp} · Viewer Watermark: {currentOperator}
                 </div>
-              ))}
-              {visibleCommands.length === 0 && (
-                <div className="text-slate-500 text-xs">Press Play or scrub forward to inspect recorded commands.</div>
-              )}
+                {visibleCommands.map((cmd, idx) => (
+                  <div key={idx} className="mb-4">
+                    <div className="flex flex-wrap items-center gap-2">
+                      <span className="text-emerald-400">[{cmd.timestamp}]</span>
+                      <span className="text-cyan-300">{localSession.user}@{localSession.target}:~$</span>
+                      <span className="text-white font-semibold">{cmd.command}</span>
+                      {cmd.flagged && (
+                        <span className="inline-flex items-center gap-1 text-xs text-rose-300 bg-rose-950/70 border border-rose-700/70 px-2 py-0.5 rounded">
+                          <AlertTriangle size={12} /> {cmd.flagReason || 'Flagged'}
+                        </span>
+                      )}
+                    </div>
+                    <pre
+                      className={`mt-1.5 whitespace-pre-wrap pl-3 ${
+                        cmd.flagged
+                          ? 'text-rose-200 bg-rose-950/40 rounded-lg p-2.5 border border-rose-900/70'
+                          : 'text-slate-300'
+                      }`}
+                    >
+                      {cmd.output}
+                    </pre>
+                  </div>
+                ))}
+                {visibleCommands.length === 0 && (
+                  <div className="text-slate-500 text-xs">Press Play or scrub forward to inspect recorded commands.</div>
+                )}
+              </div>
             </div>
 
             {/* Scrubber & Speed Controls */}

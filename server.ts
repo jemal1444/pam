@@ -479,8 +479,14 @@ const BOOTSTRAP_ADMIN_USER: PamUser = {
 };
 
 function ensureBootstrapAdmin() {
-  if (!Array.from(users.values()).some((u) => u.username.toLowerCase() === 'admin')) {
+  const existing = Array.from(users.values()).find((u) => u.username.toLowerCase() === 'admin');
+  if (!existing) {
     users.set(BOOTSTRAP_ADMIN_USER.id, { ...BOOTSTRAP_ADMIN_USER, roles: [...BOOTSTRAP_ADMIN_USER.roles] });
+  } else {
+    existing.status = 'Active';
+    if (!existing.roles.includes('PAM Super Administrator')) {
+      existing.roles = ['PAM Super Administrator', ...existing.roles];
+    }
   }
   if (!userPasswordHashes.has('admin')) {
     userPasswordHashes.set('admin', hashUserPassphrase(BOOTSTRAP_ADMIN_PASSWORD));
@@ -1480,6 +1486,7 @@ app.post('/api/v1/state/restore', (req: Request, res: Response) => {
     gatewayNodes.length = 0;
     gatewayNodes.push(...payload.gatewayNodes);
   }
+  ensureBootstrapAdmin();
   bumpRevision();
   res.json({ restored: true, revision: stateRevision });
 });
@@ -2733,6 +2740,70 @@ app.delete('/api/v1/access-schedules/:id', (req: Request, res: Response) => {
 // Sessions & Interactive Simulator Launch
 app.get('/api/v1/sessions', (_req: Request, res: Response) => {
   res.json(Array.from(sessions.values()));
+});
+
+app.get('/api/v1/sessions/export.csv', (req: Request, res: Response) => {
+  const actor = getSubject(req, 'admin');
+  const scope = typeof req.query?.scope === 'string' ? req.query.scope.trim().toLowerCase() : 'active';
+  const search = typeof req.query?.search === 'string' ? req.query.search.trim().toLowerCase() : '';
+
+  const filtered = Array.from(sessions.values()).filter((s) => {
+    if (scope === 'active' && s.status !== 'Live' && s.status !== 'Flagged') return false;
+    if (search) {
+      const hay = `${s.id} ${s.user} ${s.target} ${s.protocol} ${s.gatewayNode} ${s.ticketRef}`.toLowerCase();
+      if (!hay.includes(search)) return false;
+    }
+    return true;
+  });
+
+  const header = 'SessionID,Status,RiskLevel,User,Role,Target,Protocol,GatewayNode,SourceIP,TicketRef,StartedAt,DurationSec,CommandCount,FlaggedCommands,FileTransfers,ClipboardEvents,RecordingHash,CommandTranscript\n';
+  const rows = filtered.map((s) => {
+    const flaggedCount = s.commands.filter((c) => c.flagged).length;
+    const transcript = s.commands
+      .map((c) => `[${c.timestamp}] ${c.command}${c.flagged ? ` [FLAGGED: ${c.flagReason ?? 'policy'}]` : ''}`)
+      .join(' | ');
+    return [
+      s.id,
+      s.status,
+      s.riskLevel,
+      s.user,
+      s.role,
+      s.target,
+      s.protocol,
+      s.gatewayNode,
+      s.sourceIp,
+      s.ticketRef,
+      s.startedAt,
+      s.durationSec,
+      s.commands.length,
+      flaggedCount,
+      s.fileTransfers,
+      s.clipboardEvents,
+      s.recordingHash,
+      transcript,
+    ]
+      .map(csvSafeCell)
+      .join(',');
+  });
+
+  const dateStamp = nowIso().slice(0, 10);
+  const label = scope === 'active' ? 'active' : 'all';
+  const filename = `bank-pam-${label}-sessions-${dateStamp}.csv`;
+  const csvBody = '\uFEFF' + header + rows.join('\n') + (rows.length > 0 ? '\n' : '');
+
+  appendAudit(
+    actor,
+    'SESSIONS_LOG_EXPORTED',
+    'SESSION',
+    label,
+    'ISO 27001 / NBE',
+    `Exported ${label} privileged session logs to CSV (${rows.length} session(s)).`,
+  );
+
+  res.setHeader('Content-Type', 'text/csv; charset=utf-8');
+  res.setHeader('Content-Disposition', `attachment; filename="${filename}"`);
+  res.setHeader('X-Export-Record-Count', String(rows.length));
+  res.send(csvBody);
 });
 
 app.post('/api/v1/sessions/launch', (req: Request, res: Response) => {
@@ -4122,6 +4193,931 @@ app.post('/api/v1/siem/contain', (req: Request, res: Response) => {
   appendAudit(entry.operator, 'CONTAINMENT_EXECUTED', 'SIEM_RESPONSE', entry.incidentRef, 'NBE / INSA', `${entry.action} on ${entry.target}.`);
   res.status(201).json(entry);
 });
+
+// ==================== EXECUTIVE SUMMARY REPORT & PDF/XLSX EXPORTS ====================
+
+interface ExecutiveReportTier {
+  tier: string;
+  assetCount: number;
+  criticalCount: number;
+  peakRiskScore: number;
+}
+
+interface ExecutiveReportTrendPoint {
+  date: string;
+  label: string;
+  riskScore: number;
+  anomalies: number;
+  criticalAnomalies: number;
+  flaggedSessions: number;
+  blockedEvents: number;
+  accessCount: number;
+}
+
+interface ExecutiveReportPayload {
+  generatedAt: string;
+  generatedBy: string;
+  days: number;
+  rangeStart: string;
+  rangeEnd: string;
+  auditChainValid: boolean;
+  auditLatestHash: string;
+  auditTotalEvents: number;
+  kpis: {
+    postureScore: number;
+    aiRiskScore: number;
+    riskTier: 'Optimal' | 'Elevated' | 'Critical';
+    activeSessions: number;
+    totalSessions: number;
+    recordedCoveragePct: number;
+    pendingApprovals: number;
+    criticalAlerts: number;
+    highAlerts: number;
+    totalAssets: number;
+    criticalAssets: number;
+    totalUsers: number;
+    vaultCount: number;
+    rotationCompliance: number;
+    blockedViolations24h: number;
+  };
+  trendSummary: {
+    peakRisk: number;
+    avgRisk: number;
+    totalAnomalies: number;
+    totalFlaggedSessions: number;
+    totalBlocked: number;
+  };
+  trendPoints: ExecutiveReportTrendPoint[];
+  riskByTier: ExecutiveReportTier[];
+  sessions: Array<{
+    id: string;
+    user: string;
+    target: string;
+    protocol: string;
+    status: string;
+    riskLevel: string;
+    ticketRef: string;
+    startedAt: string;
+    commandCount: number;
+    flaggedCommands: number;
+    recordingHash: string;
+  }>;
+  alerts: Array<{
+    id: string;
+    severity: string;
+    title: string;
+    source: string;
+    detail: string;
+    score: number;
+  }>;
+  gateways: Array<{
+    id: string;
+    name: string;
+    region: string;
+    status: string;
+    latencyMs: number;
+    activeTunnels: number;
+  }>;
+  vaultSummary: Array<{
+    accountName: string;
+    targetHost: string;
+    secretRef: string;
+    rotationStatus: string;
+    checkedOutBy: string;
+    exposureDetected: boolean;
+  }>;
+}
+
+function buildRiskTrendData(rawDays: number): {
+  days: number;
+  rangeStart: string;
+  rangeEnd: string;
+  summary: ExecutiveReportPayload['trendSummary'];
+  points: ExecutiveReportTrendPoint[];
+} {
+  const days = Math.min(30, Math.max(7, Number.isFinite(rawDays) ? Math.floor(rawDays) : 30));
+  const now = new Date();
+  const buckets = new Map<string, {
+    date: string;
+    label: string;
+    riskScore: number;
+    peakAnomaly: number;
+    anomalies: number;
+    criticalAnomalies: number;
+    flaggedSessions: number;
+    blockedEvents: number;
+    accessCount: number;
+  }>();
+
+  for (let i = days - 1; i >= 0; i -= 1) {
+    const d = new Date(now.getTime() - i * 86_400_000);
+    const iso = d.toISOString().slice(0, 10);
+    const label = d.toLocaleDateString('en-US', { month: 'short', day: 'numeric', timeZone: 'UTC' });
+    buckets.set(iso, {
+      date: iso,
+      label,
+      riskScore: 0,
+      peakAnomaly: 0,
+      anomalies: 0,
+      criticalAnomalies: 0,
+      flaggedSessions: 0,
+      blockedEvents: 0,
+      accessCount: 0,
+    });
+  }
+
+  const todayKey = now.toISOString().slice(0, 10);
+  for (const s of sessions.values()) {
+    const match = s.startedAt?.match(/^(\d{4}-\d{2}-\d{2})/);
+    const key = match && buckets.has(match[1]) ? match[1] : todayKey;
+    const b = buckets.get(key);
+    if (!b) continue;
+    b.accessCount += Math.max(1, s.commands.length);
+    const flaggedCount = s.commands.filter((c) => c.flagged).length;
+    if (s.status === 'Flagged' || flaggedCount > 0) b.flaggedSessions += 1;
+  }
+
+  for (const r of riskBehaviors.values()) {
+    const b = buckets.get(todayKey);
+    if (!b) continue;
+    b.anomalies += 1;
+    b.peakAnomaly = Math.max(b.peakAnomaly, r.anomalyScore);
+    if (r.severity === 'CRITICAL' || r.severity === 'HIGH') b.criticalAnomalies += 1;
+  }
+
+  for (const ev of auditLog) {
+    const key = ev.createdAt.slice(0, 10);
+    const b = buckets.get(key);
+    if (!b) continue;
+    if (ev.eventType === 'REMOTE_JUMP_CONNECTED' || ev.eventType === 'SESSION_LAUNCHED') {
+      b.accessCount += 1;
+    }
+    if (['POLICY_BLOCK', 'COMMAND_FLAGGED', 'FILE_TRANSFER_BLOCKED', 'ROTATION_FAILED'].includes(ev.eventType)) {
+      b.blockedEvents += 1;
+    }
+  }
+
+  const points: ExecutiveReportTrendPoint[] = Array.from(buckets.values()).map((b) => ({
+    date: b.date,
+    label: b.label,
+    riskScore: Math.min(100, Math.round(Math.max(b.peakAnomaly, b.flaggedSessions * 35 + b.blockedEvents * 22 + b.criticalAnomalies * 18))),
+    anomalies: b.anomalies,
+    criticalAnomalies: b.criticalAnomalies,
+    flaggedSessions: b.flaggedSessions,
+    blockedEvents: b.blockedEvents,
+    accessCount: b.accessCount,
+  }));
+
+  const activeDays = points.filter((p) => p.riskScore > 0);
+  const peakRisk = points.reduce((m, p) => Math.max(m, p.riskScore), 0);
+  const avgRisk = activeDays.length > 0
+    ? Math.round(activeDays.reduce((s, p) => s + p.riskScore, 0) / activeDays.length)
+    : 0;
+
+  return {
+    days,
+    rangeStart: points[0]?.date ?? todayKey,
+    rangeEnd: points[points.length - 1]?.date ?? todayKey,
+    summary: {
+      peakRisk,
+      avgRisk,
+      totalAnomalies: points.reduce((s, p) => s + p.anomalies, 0),
+      totalFlaggedSessions: points.reduce((s, p) => s + p.flaggedSessions, 0),
+      totalBlocked: points.reduce((s, p) => s + p.blockedEvents, 0),
+    },
+    points,
+  };
+}
+
+function buildExecutiveReport(actor: string, rawDays: number): ExecutiveReportPayload {
+  expireStaleRequests();
+  const allAssets = Array.from(assets.values());
+  const allUsers = Array.from(users.values());
+  const allReqs = Array.from(accessRequests.values());
+  const allSessions = Array.from(sessions.values());
+  const allVault = Array.from(vaultItems.values());
+  const allBehaviors = Array.from(riskBehaviors.values());
+  const liveGateways = getLiveGatewayNodes();
+  const verification = verifyAuditChain();
+  const trend = buildRiskTrendData(rawDays);
+
+  const compliantVault = allVault.filter((v) => v.rotationStatus === 'Compliant').length;
+  const rotationCompliance = allVault.length === 0 ? 100 : Math.round((compliantVault / allVault.length) * 100);
+  const criticalAlerts = allBehaviors.filter((b) => b.severity === 'CRITICAL' && b.disposition !== 'MITIGATED').length;
+  const highAlerts = allBehaviors.filter((b) => b.severity === 'HIGH' && b.disposition !== 'MITIGATED').length;
+  const activeSessions = allSessions.filter((s) => s.status === 'Live').length;
+  const pendingApprovals = allReqs.filter((r) => r.status === 'PENDING').length;
+  const recordedCoveragePct = allSessions.length === 0 ? 0 : Math.round((allSessions.filter((s) => Boolean(s.recordingHash)).length / allSessions.length) * 100);
+  const blockedViolations24h =
+    databaseActivities.filter((d) => d.status === 'Blocked').length +
+    allSessions.reduce((acc, s) => acc + s.commands.filter((c) => c.flagged).length, 0);
+  const postureBase = allAssets.length === 0 && allVault.length === 0 && allBehaviors.length === 0 ? 100 : 96;
+  const postureScore = Math.max(40, Math.min(100, Math.round(postureBase - criticalAlerts * 6 - highAlerts * 2 - (100 - rotationCompliance) * 0.25)));
+  const aiRiskScore = Math.max(0, 100 - postureScore);
+  const riskTier: 'Optimal' | 'Elevated' | 'Critical' = postureScore >= 85 ? 'Optimal' : postureScore >= 70 ? 'Elevated' : 'Critical';
+
+  const tierMap = new Map<string, ExecutiveReportTier>();
+  for (const a of allAssets) {
+    const base = a.criticality === 'CRITICAL' ? 70 : a.criticality === 'HIGH' ? 50 : a.criticality === 'MEDIUM' ? 30 : 15;
+    const penalty = a.compliance === 'Non-Compliant' ? 25 : a.compliance === 'Attention' ? 12 : 0;
+    const existing = tierMap.get(a.category) ?? { tier: a.category, assetCount: 0, criticalCount: 0, peakRiskScore: 0 };
+    existing.assetCount += 1;
+    if (a.criticality === 'CRITICAL') existing.criticalCount += 1;
+    existing.peakRiskScore = Math.max(existing.peakRiskScore, Math.min(100, base + penalty));
+    tierMap.set(a.category, existing);
+  }
+  for (const b of allBehaviors) {
+    if (b.disposition === 'MITIGATED') continue;
+    const key = b.category === 'DB' ? 'Database' : b.category === 'IAM' ? 'Identity' : b.category;
+    const existing = tierMap.get(key) ?? { tier: key, assetCount: 0, criticalCount: 0, peakRiskScore: 0 };
+    existing.peakRiskScore = Math.max(existing.peakRiskScore, b.anomalyScore);
+    tierMap.set(key, existing);
+  }
+  const riskByTier = Array.from(tierMap.values()).sort((a, b) => b.peakRiskScore - a.peakRiskScore);
+
+  const reportAlerts: ExecutiveReportPayload['alerts'] = [];
+  for (const b of allBehaviors) {
+    if (b.disposition === 'MITIGATED') continue;
+    reportAlerts.push({
+      id: b.id,
+      severity: b.severity,
+      title: b.eventName,
+      source: 'UEBA',
+      detail: `${b.user} on ${b.resource}`,
+      score: b.anomalyScore,
+    });
+  }
+  for (const v of allVault) {
+    if (v.exposureDetected || v.rotationStatus === 'Failed') {
+      reportAlerts.push({
+        id: `vault-${v.id}`,
+        severity: 'CRITICAL',
+        title: `Vault risk: ${v.accountName}`,
+        source: 'Vault',
+        detail: `${v.targetHost} (rotation: ${v.rotationStatus})`,
+        score: 90,
+      });
+    }
+  }
+  for (const r of allReqs) {
+    if (r.status === 'PENDING' && (r.isBreakGlass || r.riskLevel === 'CRITICAL')) {
+      reportAlerts.push({
+        id: `jit-${r.id}`,
+        severity: r.isBreakGlass ? 'CRITICAL' : 'HIGH',
+        title: r.isBreakGlass ? 'Break-Glass approval pending' : 'Critical JIT approval pending',
+        source: 'JIT',
+        detail: `${r.requester} -> ${r.assetName} (${r.ticketReference})`,
+        score: r.isBreakGlass ? 92 : 78,
+      });
+    }
+  }
+
+  return {
+    generatedAt: new Date().toISOString(),
+    generatedBy: actor,
+    days: trend.days,
+    rangeStart: trend.rangeStart,
+    rangeEnd: trend.rangeEnd,
+    auditChainValid: verification.valid,
+    auditLatestHash: auditLog.length > 0 ? auditLog[auditLog.length - 1].eventHash : '0'.repeat(64),
+    auditTotalEvents: auditLog.length,
+    kpis: {
+      postureScore,
+      aiRiskScore,
+      riskTier,
+      activeSessions,
+      totalSessions: allSessions.length,
+      recordedCoveragePct,
+      pendingApprovals,
+      criticalAlerts,
+      highAlerts,
+      totalAssets: allAssets.length,
+      criticalAssets: allAssets.filter((a) => a.criticality === 'CRITICAL').length,
+      totalUsers: allUsers.length,
+      vaultCount: allVault.length,
+      rotationCompliance,
+      blockedViolations24h,
+    },
+    trendSummary: trend.summary,
+    trendPoints: trend.points,
+    riskByTier,
+    sessions: allSessions.map((s) => ({
+      id: s.id,
+      user: s.user,
+      target: s.target,
+      protocol: s.protocol,
+      status: s.status,
+      riskLevel: s.riskLevel,
+      ticketRef: s.ticketRef,
+      startedAt: s.startedAt,
+      commandCount: s.commands.length,
+      flaggedCommands: s.commands.filter((c) => c.flagged).length,
+      recordingHash: s.recordingHash ?? '',
+    })),
+    alerts: reportAlerts.slice(0, 20),
+    gateways: liveGateways.map((g) => ({
+      id: g.id,
+      name: g.name,
+      region: g.region,
+      status: g.status,
+      latencyMs: g.latencyMs,
+      activeTunnels: g.activeTunnels,
+    })),
+    vaultSummary: allVault.map((v) => ({
+      accountName: v.accountName,
+      targetHost: v.targetHost,
+      secretRef: v.secretRef,
+      rotationStatus: v.rotationStatus,
+      checkedOutBy: v.checkedOutBy ?? '',
+      exposureDetected: Boolean(v.exposureDetected),
+    })),
+  };
+}
+
+function sanitizePdfText(raw: string | number, maxLen = 96): string {
+  const ascii = String(raw)
+    .replace(/[^\x20-\x7E]/g, ' ')
+    .replace(/\s+/g, ' ')
+    .trim();
+  const clipped = ascii.length > maxLen ? `${ascii.slice(0, maxLen - 3)}...` : ascii;
+  return clipped.replace(/\\/g, '\\\\').replace(/\(/g, '\\(').replace(/\)/g, '\\)');
+}
+
+function buildExecutivePdfBuffer(report: ExecutiveReportPayload): Buffer {
+  const pageWidth = 612;
+  const pageHeight = 792;
+  const marginX = 36;
+  const contentW = pageWidth - marginX * 2;
+
+  const p1: string[] = [];
+  const p2: string[] = [];
+
+  const drawRect = (cmds: string[], x: number, y: number, w: number, h: number, rgb: string) => {
+    cmds.push(`q ${rgb} rg ${x.toFixed(1)} ${y.toFixed(1)} ${w.toFixed(1)} ${h.toFixed(1)} re f Q`);
+  };
+  const strokeRect = (cmds: string[], x: number, y: number, w: number, h: number, rgb: string, lw = 0.75) => {
+    cmds.push(`q ${rgb} RG ${lw} w ${x.toFixed(1)} ${y.toFixed(1)} ${w.toFixed(1)} ${h.toFixed(1)} re S Q`);
+  };
+  const drawText = (cmds: string[], text: string | number, x: number, y: number, size: number, font: 'F1' | 'F2' | 'F3', rgb: string, maxLen = 96) => {
+    cmds.push(`BT /${font} ${size} Tf ${rgb} rg ${x.toFixed(1)} ${y.toFixed(1)} Td (${sanitizePdfText(text, maxLen)}) Tj ET`);
+  };
+  const scoreColor = (score: number, invert = false) => {
+    const healthy = invert ? score <= 20 : score >= 85;
+    const warn = invert ? score <= 40 : score >= 70;
+    if (healthy) return '0.063 0.725 0.506'; // emerald
+    if (warn) return '0.961 0.620 0.043'; // amber
+    return '0.937 0.267 0.267'; // red
+  };
+
+  // --- PAGE 1 ---
+  // Header banner
+  drawRect(p1, 0, pageHeight - 92, pageWidth, 92, '0.000 0.231 0.584');
+  drawRect(p1, 0, pageHeight - 96, pageWidth, 4, '0.220 0.741 0.973');
+  drawText(p1, 'BANK PAM ENTERPRISE', marginX, pageHeight - 36, 10, 'F2', '0.569 0.859 0.996');
+  drawText(p1, 'Executive Summary: Privileged Access Metrics', marginX, pageHeight - 60, 19, 'F2', '1 1 1');
+  drawText(
+    p1,
+    `Window: ${report.rangeStart} to ${report.rangeEnd} (${report.days} Days)  |  Generated: ${report.generatedAt.slice(0, 19).replace('T', ' ')} UTC  |  By: ${report.generatedBy}`,
+    marginX,
+    pageHeight - 78,
+    8.5,
+    'F3',
+    '0.859 0.918 0.996',
+    110,
+  );
+
+  // KPI Scorecard Grid (2 rows x 4 cols)
+  const kpiCards = [
+    { label: 'Posture Score', val: `${report.kpis.postureScore}/100`, sub: report.kpis.riskTier, accent: scoreColor(report.kpis.postureScore) },
+    { label: 'AI Risk Index', val: `${report.kpis.aiRiskScore}/100`, sub: `Peak ${report.trendSummary.peakRisk}`, accent: scoreColor(report.kpis.aiRiskScore, true) },
+    { label: 'Live Sessions', val: `${report.kpis.activeSessions}`, sub: `${report.kpis.recordedCoveragePct}% recorded`, accent: '0.024 0.714 0.831' },
+    { label: 'Pending JIT', val: `${report.kpis.pendingApprovals}`, sub: 'Maker-checker queue', accent: report.kpis.pendingApprovals > 0 ? '0.961 0.620 0.043' : '0.063 0.725 0.506' },
+    { label: 'Critical Alerts', val: `${report.kpis.criticalAlerts}`, sub: `${report.kpis.highAlerts} high severity`, accent: report.kpis.criticalAlerts > 0 ? '0.937 0.267 0.267' : '0.063 0.725 0.506' },
+    { label: 'Vault Compliance', val: report.kpis.vaultCount === 0 ? 'N/A' : `${report.kpis.rotationCompliance}%`, sub: `${report.kpis.vaultCount} sealed refs`, accent: '0.063 0.725 0.506' },
+    { label: 'Banking Assets', val: `${report.kpis.totalAssets}`, sub: `${report.kpis.criticalAssets} critical tier`, accent: '0.231 0.510 0.965' },
+    { label: 'Blocked Events', val: `${report.kpis.blockedViolations24h}`, sub: `${report.trendSummary.totalFlaggedSessions} flagged sessions`, accent: '0.961 0.620 0.043' },
+  ];
+
+  drawText(p1, '1. Executive KPI Snapshot', marginX, 666, 12, 'F2', '0.059 0.090 0.165');
+  const cardGap = 10;
+  const cardW = (contentW - cardGap * 3) / 4;
+  const cardH = 58;
+  kpiCards.forEach((c, idx) => {
+    const col = idx % 4;
+    const row = Math.floor(idx / 4);
+    const x = marginX + col * (cardW + cardGap);
+    const y = 652 - cardH - row * (cardH + cardGap);
+    drawRect(p1, x, y, cardW, cardH, '0.973 0.980 0.988');
+    strokeRect(p1, x, y, cardW, cardH, '0.820 0.855 0.902', 0.7);
+    drawRect(p1, x, y + cardH - 3.5, cardW, 3.5, c.accent);
+    drawText(p1, c.label, x + 9, y + 40, 8, 'F2', '0.392 0.455 0.545');
+    drawText(p1, c.val, x + 9, y + 19, 15, 'F2', '0.059 0.090 0.165');
+    drawText(p1, c.sub, x + 9, y + 8, 7.5, 'F1', '0.392 0.455 0.545');
+  });
+
+  // AI Security Posture Bar
+  const barBoxY = 468;
+  drawText(p1, '2. AI Security Risk Posture & Trend Summary', marginX, 514, 12, 'F2', '0.059 0.090 0.165');
+  drawRect(p1, marginX, barBoxY - 22, contentW, 56, '0.973 0.980 0.988');
+  strokeRect(p1, marginX, barBoxY - 22, contentW, 56, '0.820 0.855 0.902', 0.7);
+  drawText(p1, `Posture: ${report.kpis.postureScore}% (${report.kpis.riskTier})`, marginX + 12, barBoxY + 18, 9.5, 'F2', '0.059 0.090 0.165');
+  drawText(
+    p1,
+    `AI Risk Index: ${report.kpis.aiRiskScore}  |  Avg Trend Risk: ${report.trendSummary.avgRisk}  |  Total Anomalies: ${report.trendSummary.totalAnomalies}  |  Audit Events: ${report.auditTotalEvents}`,
+    marginX + 150,
+    barBoxY + 18,
+    8.5,
+    'F1',
+    '0.278 0.333 0.412',
+    92,
+  );
+  // Progress track
+  drawRect(p1, marginX + 12, barBoxY - 8, contentW - 24, 14, '0.886 0.910 0.941');
+  drawRect(p1, marginX + 12, barBoxY - 8, ((contentW - 24) * report.kpis.postureScore) / 100, 14, scoreColor(report.kpis.postureScore));
+
+  // Risk by Infrastructure Tier Horizontal Bars
+  drawText(p1, '3. Peak Risk Score by Infrastructure Tier', marginX, 422, 12, 'F2', '0.059 0.090 0.165');
+  let tierY = 398;
+  if (report.riskByTier.length === 0) {
+    drawRect(p1, marginX, tierY - 18, contentW, 28, '0.973 0.980 0.988');
+    strokeRect(p1, marginX, tierY - 18, contentW, 28, '0.820 0.855 0.902', 0.7);
+    drawText(p1, 'No infrastructure tier risk records are active in the current workspace.', marginX + 12, tierY - 8, 9, 'F1', '0.392 0.455 0.545');
+  } else {
+    const tiers = report.riskByTier.slice(0, 7);
+    for (const t of tiers) {
+      drawText(p1, t.tier, marginX, tierY, 9, 'F2', '0.118 0.161 0.231', 26);
+      drawText(p1, `${t.assetCount} assets`, marginX + 125, tierY, 8, 'F1', '0.392 0.455 0.545');
+      const trackX = marginX + 185;
+      const trackW = contentW - 235;
+      drawRect(p1, trackX, tierY - 2, trackW, 11, '0.910 0.933 0.961');
+      drawRect(p1, trackX, tierY - 2, (trackW * Math.min(100, t.peakRiskScore)) / 100, 11, scoreColor(t.peakRiskScore, true));
+      drawText(p1, `${t.peakRiskScore}/100`, trackX + trackW + 8, tierY, 8.5, 'F3', '0.059 0.090 0.165');
+      tierY -= 24;
+    }
+  }
+
+  // Tamper-Evident Audit Integrity Summary Box
+  const auditBoxY = 140;
+  drawText(p1, '4. Cryptographic Audit & Compliance Integrity', marginX, auditBoxY + 68, 12, 'F2', '0.059 0.090 0.165');
+  drawRect(p1, marginX, auditBoxY, contentW, 56, '0.945 0.969 1.000');
+  strokeRect(p1, marginX, auditBoxY, contentW, 56, '0.576 0.773 0.992', 0.8);
+  drawText(
+    p1,
+    `SHA-256 WORM Chain Status: ${report.auditChainValid ? 'VALID & TAMPER-EVIDENT' : 'VERIFICATION WARNING'}`,
+    marginX + 12,
+    auditBoxY + 37,
+    9.5,
+    'F2',
+    report.auditChainValid ? '0.016 0.471 0.341' : '0.725 0.110 0.110',
+  );
+  drawText(
+    p1,
+    `Frameworks: ISO 27001  |  PCI DSS 4.0  |  NBE / INSA  |  Total Chained Events: ${report.auditTotalEvents}`,
+    marginX + 12,
+    auditBoxY + 23,
+    8.5,
+    'F1',
+    '0.118 0.227 0.373',
+  );
+  drawText(p1, `Latest Anchor Hash: ${report.auditLatestHash}`, marginX + 12, auditBoxY + 9, 7.5, 'F3', '0.278 0.333 0.412', 90);
+
+  // Page 1 Footer
+  drawRect(p1, marginX, 42, contentW, 0.8, '0.820 0.855 0.902');
+  drawText(p1, 'CONFIDENTIAL — BANK PAM EXECUTIVE BRIEFING', marginX, 28, 7.5, 'F2', '0.392 0.455 0.545');
+  drawText(p1, 'Page 1 of 2', pageWidth - marginX - 52, 28, 7.5, 'F1', '0.392 0.455 0.545');
+
+  // --- PAGE 2 ---
+  drawRect(p2, 0, pageHeight - 54, pageWidth, 54, '0.000 0.231 0.584');
+  drawRect(p2, 0, pageHeight - 57, pageWidth, 3, '0.220 0.741 0.973');
+  drawText(p2, 'Bank PAM — Detailed Privileged Activity Appendix', marginX, pageHeight - 33, 14, 'F2', '1 1 1');
+  drawText(p2, `Generated ${report.generatedAt.slice(0, 19).replace('T', ' ')} UTC`, pageWidth - marginX - 155, pageHeight - 31, 8, 'F3', '0.859 0.918 0.996');
+
+  // Table 1: Privileged Sessions
+  let y = 710;
+  drawText(p2, '5. Active & Recent Privileged Sessions', marginX, y, 11.5, 'F2', '0.059 0.090 0.165');
+  y -= 18;
+  drawRect(p2, marginX, y - 4, contentW, 18, '0.059 0.141 0.302');
+  drawText(p2, 'Operator', marginX + 6, y + 2, 8, 'F2', '1 1 1');
+  drawText(p2, 'Target Asset', marginX + 96, y + 2, 8, 'F2', '1 1 1');
+  drawText(p2, 'Protocol', marginX + 240, y + 2, 8, 'F2', '1 1 1');
+  drawText(p2, 'Status', marginX + 298, y + 2, 8, 'F2', '1 1 1');
+  drawText(p2, 'Risk', marginX + 356, y + 2, 8, 'F2', '1 1 1');
+  drawText(p2, 'Cmds/Flag', marginX + 412, y + 2, 8, 'F2', '1 1 1');
+  drawText(p2, 'Ticket', marginX + 474, y + 2, 8, 'F2', '1 1 1');
+  y -= 20;
+
+  if (report.sessions.length === 0) {
+    drawText(p2, 'No privileged sessions recorded in the current workspace.', marginX + 6, y + 2, 8.5, 'F1', '0.392 0.455 0.545');
+    y -= 20;
+  } else {
+    report.sessions.slice(0, 10).forEach((s, idx) => {
+      if (idx % 2 === 0) drawRect(p2, marginX, y - 4, contentW, 16, '0.973 0.980 0.988');
+      drawText(p2, s.user, marginX + 6, y + 1, 7.8, 'F1', '0.059 0.090 0.165', 18);
+      drawText(p2, s.target, marginX + 96, y + 1, 7.8, 'F3', '0.118 0.161 0.231', 26);
+      drawText(p2, s.protocol, marginX + 240, y + 1, 7.8, 'F3', '0.000 0.322 0.800', 10);
+      drawText(p2, s.status, marginX + 298, y + 1, 7.8, 'F2', '0.118 0.161 0.231', 12);
+      drawText(p2, s.riskLevel, marginX + 356, y + 1, 7.8, 'F2', s.riskLevel === 'CRITICAL' ? '0.863 0.149 0.149' : '0.278 0.333 0.412', 10);
+      drawText(p2, `${s.commandCount}/${s.flaggedCommands}`, marginX + 412, y + 1, 7.8, 'F3', '0.118 0.161 0.231', 10);
+      drawText(p2, s.ticketRef, marginX + 474, y + 1, 7.5, 'F3', '0.392 0.455 0.545', 14);
+      y -= 16;
+    });
+  }
+
+  // Table 2: High-Risk Alerts & Anomalies
+  y -= 18;
+  drawText(p2, '6. High-Risk Alerts & Pending Break-Glass / JIT Approvals', marginX, y, 11.5, 'F2', '0.059 0.090 0.165');
+  y -= 18;
+  drawRect(p2, marginX, y - 4, contentW, 18, '0.059 0.141 0.302');
+  drawText(p2, 'Severity', marginX + 6, y + 2, 8, 'F2', '1 1 1');
+  drawText(p2, 'Source', marginX + 70, y + 2, 8, 'F2', '1 1 1');
+  drawText(p2, 'Alert / Finding', marginX + 122, y + 2, 8, 'F2', '1 1 1');
+  drawText(p2, 'Context', marginX + 320, y + 2, 8, 'F2', '1 1 1');
+  drawText(p2, 'Score', marginX + 502, y + 2, 8, 'F2', '1 1 1');
+  y -= 20;
+
+  if (report.alerts.length === 0) {
+    drawText(p2, 'Zero open high-risk alerts or critical approvals pending.', marginX + 6, y + 2, 8.5, 'F1', '0.016 0.471 0.341');
+    y -= 20;
+  } else {
+    report.alerts.slice(0, 10).forEach((a, idx) => {
+      if (idx % 2 === 0) drawRect(p2, marginX, y - 4, contentW, 16, '0.973 0.980 0.988');
+      drawText(p2, a.severity, marginX + 6, y + 1, 7.8, 'F2', a.severity === 'CRITICAL' ? '0.863 0.149 0.149' : '0.706 0.325 0.035', 10);
+      drawText(p2, a.source, marginX + 70, y + 1, 7.8, 'F1', '0.278 0.333 0.412', 10);
+      drawText(p2, a.title, marginX + 122, y + 1, 7.8, 'F2', '0.059 0.090 0.165', 36);
+      drawText(p2, a.detail, marginX + 320, y + 1, 7.5, 'F1', '0.278 0.333 0.412', 34);
+      drawText(p2, `${a.score}`, marginX + 502, y + 1, 7.8, 'F3', '0.059 0.090 0.165', 6);
+      y -= 16;
+    });
+  }
+
+  // Table 3: Jump Gateway Cluster Health
+  y -= 18;
+  drawText(p2, '7. Jump Gateway Cluster Status', marginX, y, 11.5, 'F2', '0.059 0.090 0.165');
+  y -= 18;
+  drawRect(p2, marginX, y - 4, contentW, 18, '0.059 0.141 0.302');
+  drawText(p2, 'Gateway Node', marginX + 6, y + 2, 8, 'F2', '1 1 1');
+  drawText(p2, 'Region / Zone', marginX + 170, y + 2, 8, 'F2', '1 1 1');
+  drawText(p2, 'Status', marginX + 310, y + 2, 8, 'F2', '1 1 1');
+  drawText(p2, 'Latency', marginX + 400, y + 2, 8, 'F2', '1 1 1');
+  drawText(p2, 'Active Tunnels', marginX + 465, y + 2, 8, 'F2', '1 1 1');
+  y -= 20;
+
+  report.gateways.slice(0, 8).forEach((g, idx) => {
+    if (idx % 2 === 0) drawRect(p2, marginX, y - 4, contentW, 16, '0.973 0.980 0.988');
+    drawText(p2, g.name, marginX + 6, y + 1, 7.8, 'F2', '0.059 0.090 0.165', 30);
+    drawText(p2, g.region, marginX + 170, y + 1, 7.8, 'F1', '0.278 0.333 0.412', 24);
+    drawText(p2, g.status, marginX + 310, y + 1, 7.8, 'F2', g.status === 'Healthy' ? '0.016 0.471 0.341' : '0.706 0.325 0.035', 14);
+    drawText(p2, `${g.latencyMs} ms`, marginX + 400, y + 1, 7.8, 'F3', '0.118 0.161 0.231', 10);
+    drawText(p2, `${g.activeTunnels}`, marginX + 465, y + 1, 7.8, 'F3', '0.118 0.161 0.231', 8);
+    y -= 16;
+  });
+
+  // Page 2 Footer
+  drawRect(p2, marginX, 42, contentW, 0.8, '0.820 0.855 0.902');
+  drawText(p2, 'CONFIDENTIAL — BANK PAM EXECUTIVE BRIEFING (ZERO PLAINTEXT SECRETS)', marginX, 28, 7.5, 'F2', '0.392 0.455 0.545');
+  drawText(p2, 'Page 2 of 2', pageWidth - marginX - 52, 28, 7.5, 'F1', '0.392 0.455 0.545');
+
+  const stream1 = p1.join('\n');
+  const stream2 = p2.join('\n');
+
+  const objects: string[] = [
+    '1 0 obj\n<< /Type /Catalog /Pages 2 0 R >>\nendobj\n',
+    '2 0 obj\n<< /Type /Pages /Kids [3 0 R 4 0 R] /Count 2 >>\nendobj\n',
+    `3 0 obj\n<< /Type /Page /Parent 2 0 R /MediaBox [0 0 ${pageWidth} ${pageHeight}] /Resources << /Font << /F1 5 0 R /F2 6 0 R /F3 7 0 R >> >> /Contents 8 0 R >>\nendobj\n`,
+    `4 0 obj\n<< /Type /Page /Parent 2 0 R /MediaBox [0 0 ${pageWidth} ${pageHeight}] /Resources << /Font << /F1 5 0 R /F2 6 0 R /F3 7 0 R >> >> /Contents 9 0 R >>\nendobj\n`,
+    '5 0 obj\n<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>\nendobj\n',
+    '6 0 obj\n<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica-Bold >>\nendobj\n',
+    '7 0 obj\n<< /Type /Font /Subtype /Type1 /BaseFont /Courier >>\nendobj\n',
+    `8 0 obj\n<< /Length ${Buffer.byteLength(stream1, 'utf8')} >>\nstream\n${stream1}\nendstream\nendobj\n`,
+    `9 0 obj\n<< /Length ${Buffer.byteLength(stream2, 'utf8')} >>\nstream\n${stream2}\nendstream\nendobj\n`,
+  ];
+
+  const chunks: Buffer[] = [Buffer.from('%PDF-1.4\n', 'utf8')];
+  const offsets: number[] = [0];
+  let cursor = chunks[0].length;
+  for (const obj of objects) {
+    offsets.push(cursor);
+    const buf = Buffer.from(obj, 'utf8');
+    chunks.push(buf);
+    cursor += buf.length;
+  }
+
+  const xrefOffset = cursor;
+  let xref = `xref\n0 ${objects.length + 1}\n0000000000 65535 f \n`;
+  for (let i = 1; i <= objects.length; i += 1) {
+    xref += `${String(offsets[i]).padStart(10, '0')} 00000 n \n`;
+  }
+  const trailer = `trailer\n<< /Size ${objects.length + 1} /Root 1 0 R >>\nstartxref\n${xrefOffset}\n%%EOF\n`;
+  chunks.push(Buffer.from(xref + trailer, 'utf8'));
+  return Buffer.concat(chunks);
+}
+
+// --- Zero-Dependency Multi-Sheet OpenXML (.xlsx) Builder ---
+
+const CRC32_TABLE = (() => {
+  const table = new Uint32Array(256);
+  for (let i = 0; i < 256; i += 1) {
+    let c = i;
+    for (let j = 0; j < 8; j += 1) {
+      c = (c & 1) !== 0 ? (0xedb88320 ^ (c >>> 1)) : (c >>> 1);
+    }
+    table[i] = c >>> 0;
+  }
+  return table;
+})();
+
+function crc32(buf: Buffer): number {
+  let c = 0xffffffff;
+  for (let i = 0; i < buf.length; i += 1) {
+    c = CRC32_TABLE[(c ^ buf[i]) & 0xff] ^ (c >>> 8);
+  }
+  return (c ^ 0xffffffff) >>> 0;
+}
+
+function createZipBuffer(files: Array<{ name: string; content: Buffer }>): Buffer {
+  const localChunks: Buffer[] = [];
+  const centralChunks: Buffer[] = [];
+  let offset = 0;
+
+  for (const file of files) {
+    const nameBuf = Buffer.from(file.name, 'utf8');
+    const data = file.content;
+    const checksum = crc32(data);
+
+    const localHeader = Buffer.alloc(30);
+    localHeader.writeUInt32LE(0x04034b50, 0);
+    localHeader.writeUInt16LE(20, 4);
+    localHeader.writeUInt16LE(0, 6);
+    localHeader.writeUInt16LE(0, 8); // STORE (no compression)
+    localHeader.writeUInt16LE(0, 10);
+    localHeader.writeUInt16LE(0, 12);
+    localHeader.writeUInt32LE(checksum, 14);
+    localHeader.writeUInt32LE(data.length, 18);
+    localHeader.writeUInt32LE(data.length, 22);
+    localHeader.writeUInt16LE(nameBuf.length, 26);
+    localHeader.writeUInt16LE(0, 28);
+
+    localChunks.push(localHeader, nameBuf, data);
+
+    const centralHeader = Buffer.alloc(46);
+    centralHeader.writeUInt32LE(0x02014b50, 0);
+    centralHeader.writeUInt16LE(20, 4);
+    centralHeader.writeUInt16LE(20, 6);
+    centralHeader.writeUInt16LE(0, 8);
+    centralHeader.writeUInt16LE(0, 10);
+    centralHeader.writeUInt16LE(0, 12);
+    centralHeader.writeUInt16LE(0, 14);
+    centralHeader.writeUInt32LE(checksum, 16);
+    centralHeader.writeUInt32LE(data.length, 20);
+    centralHeader.writeUInt32LE(data.length, 24);
+    centralHeader.writeUInt16LE(nameBuf.length, 28);
+    centralHeader.writeUInt16LE(0, 30);
+    centralHeader.writeUInt16LE(0, 32);
+    centralHeader.writeUInt16LE(0, 34);
+    centralHeader.writeUInt16LE(0, 36);
+    centralHeader.writeUInt32LE(0, 38);
+    centralHeader.writeUInt32LE(offset, 42);
+
+    centralChunks.push(centralHeader, nameBuf);
+    offset += localHeader.length + nameBuf.length + data.length;
+  }
+
+  const centralSize = centralChunks.reduce((sum, b) => sum + b.length, 0);
+  const endRecord = Buffer.alloc(22);
+  endRecord.writeUInt32LE(0x06054b50, 0);
+  endRecord.writeUInt16LE(0, 4);
+  endRecord.writeUInt16LE(0, 6);
+  endRecord.writeUInt16LE(files.length, 8);
+  endRecord.writeUInt16LE(files.length, 10);
+  endRecord.writeUInt32LE(centralSize, 12);
+  endRecord.writeUInt32LE(offset, 16);
+  endRecord.writeUInt16LE(0, 20);
+
+  return Buffer.concat([...localChunks, ...centralChunks, endRecord]);
+}
+
+function xmlEscape(raw: string): string {
+  return raw
+    .replace(/&/g, '&amp;')
+    .replace(/</g, '&lt;')
+    .replace(/>/g, '&gt;')
+    .replace(/"/g, '&quot;')
+    .replace(/'/g, '&apos;');
+}
+
+function xlsxColumnLetter(index: number): string {
+  let col = '';
+  let n = index + 1;
+  while (n > 0) {
+    const rem = (n - 1) % 26;
+    col = String.fromCharCode(65 + rem) + col;
+    n = Math.floor((n - 1) / 26);
+  }
+  return col;
+}
+
+function buildWorksheetXml(
+  rows: Array<Array<string | number>>,
+  colWidths: number[],
+  headerRowIndex = 0,
+): string {
+  const colsXml = colWidths
+    .map((w, idx) => `<col min="${idx + 1}" max="${idx + 1}" width="${w}" customWidth="1"/>`)
+    .join('');
+
+  const rowsXml = rows
+    .map((row, rIdx) => {
+      const styleId = rIdx === headerRowIndex ? 1 : rIdx % 2 === 0 ? 2 : 0;
+      const cellsXml = row
+        .map((val, cIdx) => {
+          const ref = `${xlsxColumnLetter(cIdx)}${rIdx + 1}`;
+          if (typeof val === 'number' && Number.isFinite(val)) {
+            return `<c r="${ref}" s="${styleId}"><v>${val}</v></c>`;
+          }
+          const str = String(val);
+          const safe = /^[=+\-@\t\r]/.test(str) ? `'${str}` : str;
+          return `<c r="${ref}" t="inlineStr" s="${styleId}"><is><t>${xmlEscape(safe)}</t></is></c>`;
+        })
+        .join('');
+      return `<row r="${rIdx + 1}"${rIdx === headerRowIndex ? ' ht="22" customHeight="1"' : ''}>${cellsXml}</row>`;
+    })
+    .join('');
+
+  return `<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
+<worksheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main">
+  <sheetViews><sheetView workbookViewId="0"><pane ySplit="${headerRowIndex + 1}" topLeftCell="A${headerRowIndex + 2}" activePane="bottomLeft" state="frozen"/></sheetView></sheetViews>
+  <cols>${colsXml}</cols>
+  <sheetData>${rowsXml}</sheetData>
+</worksheet>`;
+}
+
+function buildExecutiveXlsxBuffer(report: ExecutiveReportPayload): Buffer {
+  const summaryRows: Array<Array<string | number>> = [
+    ['Metric', 'Value', 'Notes / Context'],
+    ['Report Generated (UTC)', report.generatedAt, `Generated by ${report.generatedBy}`],
+    ['Reporting Window', `${report.rangeStart} to ${report.rangeEnd}`, `${report.days} days`],
+    ['AI Security Posture Score', report.kpis.postureScore, `Tier: ${report.kpis.riskTier}`],
+    ['AI Risk Index', report.kpis.aiRiskScore, `Peak trend risk: ${report.trendSummary.peakRisk}/100`],
+    ['Average Active Risk Score', report.trendSummary.avgRisk, 'Mean risk across active days'],
+    ['Active Live Sessions', report.kpis.activeSessions, `${report.kpis.totalSessions} total sessions`],
+    ['Session Recording Coverage (%)', report.kpis.recordedCoveragePct, 'WORM SHA-256 recorded sessions'],
+    ['Pending JIT Approvals', report.kpis.pendingApprovals, 'Maker-checker queue'],
+    ['Open Critical Alerts', report.kpis.criticalAlerts, `${report.kpis.highAlerts} high severity`],
+    ['Total Banking Assets', report.kpis.totalAssets, `${report.kpis.criticalAssets} critical tier`],
+    ['Total RBAC Users', report.kpis.totalUsers, 'Bootstrap admin + provisioned roles'],
+    ['Vault Credentials (Sealed)', report.kpis.vaultCount, `${report.kpis.rotationCompliance}% rotation compliant`],
+    ['Blocked Violations (24h)', report.kpis.blockedViolations24h, `${report.trendSummary.totalFlaggedSessions} flagged sessions`],
+    ['Audit Chain Integrity', report.auditChainValid ? 'VALID' : 'WARNING', `${report.auditTotalEvents} SHA-256 linked events`],
+    ['Latest Audit Anchor Hash', report.auditLatestHash, 'ISO 27001 / PCI DSS 4.0 / NBE'],
+  ];
+
+  const trendRows: Array<Array<string | number>> = [
+    ['Date', 'Label', 'Risk Score', 'Anomalies', 'Critical Anomalies', 'Flagged Sessions', 'Blocked Events', 'Privileged Actions'],
+    ...report.trendPoints.map((p) => [
+      p.date, p.label, p.riskScore, p.anomalies, p.criticalAnomalies, p.flaggedSessions, p.blockedEvents, p.accessCount,
+    ]),
+  ];
+
+  const sessionRows: Array<Array<string | number>> = [
+    ['Session ID', 'Operator', 'Target Asset', 'Protocol', 'Status', 'Risk Level', 'Ticket Ref', 'Started At', 'Commands', 'Flagged Commands', 'Recording Hash'],
+    ...report.sessions.map((s) => [
+      s.id, s.user, s.target, s.protocol, s.status, s.riskLevel, s.ticketRef, s.startedAt, s.commandCount, s.flaggedCommands, s.recordingHash,
+    ]),
+  ];
+
+  const tierRows: Array<Array<string | number>> = [
+    ['Infrastructure Tier', 'Asset Count', 'Critical Assets', 'Peak Risk Score'],
+    ...report.riskByTier.map((t) => [t.tier, t.assetCount, t.criticalCount, t.peakRiskScore]),
+  ];
+
+  const alertsAndVaultRows: Array<Array<string | number>> = [
+    ['Category', 'Severity / Status', 'Source / Target', 'Title / Account', 'Detail / Ref', 'Score / Exposure'],
+    ...report.alerts.map((a) => ['Alert', a.severity, a.source, a.title, a.detail, a.score]),
+    ...report.vaultSummary.map((v) => ['Vault', v.rotationStatus, v.targetHost, v.accountName, v.secretRef, v.exposureDetected ? 'Exposed' : 'Sealed']),
+    ...report.gateways.map((g) => ['Gateway', g.status, g.region, g.name, `${g.activeTunnels} tunnels`, `${g.latencyMs} ms`]),
+  ];
+
+  const sheets = [
+    { name: 'Executive Summary', xml: buildWorksheetXml(summaryRows, [32, 28, 46]) },
+    { name: 'Risk Trend', xml: buildWorksheetXml(trendRows, [14, 12, 12, 12, 18, 16, 15, 18]) },
+    { name: 'Privileged Sessions', xml: buildWorksheetXml(sessionRows, [16, 18, 28, 12, 12, 12, 16, 22, 11, 16, 28]) },
+    { name: 'Risk by Tier', xml: buildWorksheetXml(tierRows, [24, 14, 16, 16]) },
+    { name: 'Alerts & Infra', xml: buildWorksheetXml(alertsAndVaultRows, [14, 18, 26, 30, 32, 18]) },
+  ];
+
+  const stylesXml = `<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
+<styleSheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main">
+  <fonts count="2">
+    <font><sz val="10"/><name val="Calibri"/><color rgb="FF0F172A"/></font>
+    <font><b/><sz val="10"/><name val="Calibri"/><color rgb="FFFFFFFF"/></font>
+  </fonts>
+  <fills count="4">
+    <fill><patternFill patternType="none"/></fill>
+    <fill><patternFill patternType="gray125"/></fill>
+    <fill><patternFill patternType="solid"><fgColor rgb="FF003B95"/><bgColor indexed="64"/></patternFill></fill>
+    <fill><patternFill patternType="solid"><fgColor rgb="FFF1F5F9"/><bgColor indexed="64"/></patternFill></fill>
+  </fills>
+  <borders count="2">
+    <border><left/><right/><top/><bottom/><diagonal/></border>
+    <border><left style="thin"><color rgb="FFCBD5E1"/></left><right style="thin"><color rgb="FFCBD5E1"/></right><top style="thin"><color rgb="FFCBD5E1"/></top><bottom style="thin"><color rgb="FFCBD5E1"/></bottom><diagonal/></border>
+  </borders>
+  <cellStyleXfs count="1"><xf numFmtId="0" fontId="0" fillId="0" borderId="0"/></cellStyleXfs>
+  <cellXfs count="3">
+    <xf numFmtId="0" fontId="0" fillId="0" borderId="1" xfId="0" applyBorder="1"/>
+    <xf numFmtId="0" fontId="1" fillId="2" borderId="1" xfId="0" applyFont="1" applyFill="1" applyBorder="1"/>
+    <xf numFmtId="0" fontId="0" fillId="3" borderId="1" xfId="0" applyFill="1" applyBorder="1"/>
+  </cellXfs>
+</styleSheet>`;
+
+  const contentTypesXml = `<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
+<Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types">
+  <Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/>
+  <Default Extension="xml" ContentType="application/xml"/>
+  <Override PartName="/xl/workbook.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet.main+xml"/>
+  <Override PartName="/xl/styles.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.styles+xml"/>
+  ${sheets.map((_, i) => `<Override PartName="/xl/worksheets/sheet${i + 1}.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.worksheet+xml"/>`).join('\n  ')}
+</Types>`;
+
+  const rootRelsXml = `<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
+<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">
+  <Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/officeDocument" Target="xl/workbook.xml"/>
+</Relationships>`;
+
+  const workbookXml = `<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
+<workbook xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main" xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships">
+  <sheets>
+    ${sheets.map((s, i) => `<sheet name="${xmlEscape(s.name)}" sheetId="${i + 1}" r:id="rId${i + 1}"/>`).join('\n    ')}
+  </sheets>
+</workbook>`;
+
+  const workbookRelsXml = `<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
+<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">
+  ${sheets.map((_, i) => `<Relationship Id="rId${i + 1}" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/worksheet" Target="worksheets/sheet${i + 1}.xml"/>`).join('\n  ')}
+  <Relationship Id="rId${sheets.length + 1}" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/styles" Target="styles.xml"/>
+</Relationships>`;
+
+  const zipFiles: Array<{ name: string; content: Buffer }> = [
+    { name: '[Content_Types].xml', content: Buffer.from(contentTypesXml, 'utf8') },
+    { name: '_rels/.rels', content: Buffer.from(rootRelsXml, 'utf8') },
+    { name: 'xl/workbook.xml', content: Buffer.from(workbookXml, 'utf8') },
+    { name: 'xl/_rels/workbook.xml.rels', content: Buffer.from(workbookRelsXml, 'utf8') },
+    { name: 'xl/styles.xml', content: Buffer.from(stylesXml, 'utf8') },
+    ...sheets.map((s, i) => ({ name: `xl/worksheets/sheet${i + 1}.xml`, content: Buffer.from(s.xml, 'utf8') })),
+  ];
+
+  return createZipBuffer(zipFiles);
+}
+
+app.get('/api/v1/reports/executive-summary', (req: Request, res: Response) => {
+  const actor = getSubject(req, 'admin');
+  const rawDays = Number(req.query?.days ?? 30);
+  res.json(buildExecutiveReport(actor, rawDays));
+});
+
+app.get('/api/v1/reports/executive-summary/export.pdf', (req: Request, res: Response) => {
+  const actor = getSubject(req, 'admin');
+  const rawDays = Number(req.query?.days ?? 30);
+  const report = buildExecutiveReport(actor, rawDays);
+  const pdfBuf = buildExecutivePdfBuffer(report);
+  const filename = `bank-pam-executive-summary-${report.days}d-${report.generatedAt.slice(0, 10)}.pdf`;
+
+  appendAudit(
+    actor,
+    'EXEC_REPORT_PDF_EXPORTED',
+    'EXECUTIVE_REPORT',
+    filename,
+    'ISO 27001 / NBE',
+    `Exported Executive Summary PDF report (${report.days}-day window · posture ${report.kpis.postureScore}/100 · ${report.kpis.totalAssets} assets · chain valid: ${report.auditChainValid}).`,
+  );
+
+  res.setHeader('Content-Type', 'application/pdf');
+  res.setHeader('Content-Disposition', `attachment; filename="${filename}"`);
+  res.setHeader('X-Audit-Chain-Valid', String(report.auditChainValid));
+  res.send(pdfBuf);
+});
+
+app.get('/api/v1/reports/executive-summary/export.xlsx', (req: Request, res: Response) => {
+  const actor = getSubject(req, 'admin');
+  const rawDays = Number(req.query?.days ?? 30);
+  const report = buildExecutiveReport(actor, rawDays);
+  const xlsxBuf = buildExecutiveXlsxBuffer(report);
+  const filename = `bank-pam-executive-summary-${report.days}d-${report.generatedAt.slice(0, 10)}.xlsx`;
+
+  appendAudit(
+    actor,
+    'EXEC_REPORT_EXCEL_EXPORTED',
+    'EXECUTIVE_REPORT',
+    filename,
+    'ISO 27001 / NBE',
+    `Exported Executive Summary Excel workbook (${report.days}-day window · 5 worksheets · posture ${report.kpis.postureScore}/100 · chain valid: ${report.auditChainValid}).`,
+  );
+
+  res.setHeader('Content-Type', 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet');
+  res.setHeader('Content-Disposition', `attachment; filename="${filename}"`);
+  res.setHeader('X-Audit-Chain-Valid', String(report.auditChainValid));
+  res.send(xlsxBuf);
+});
+
 
 async function start() {
   if (IS_PROD && fs.existsSync(FRONTEND_DIST)) {

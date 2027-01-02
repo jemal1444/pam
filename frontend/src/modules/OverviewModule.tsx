@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import {
   ResponsiveContainer,
   AreaChart,
@@ -19,10 +19,12 @@ import {
   ArrowUpRight,
   ClipboardCheck,
   DatabaseBackup,
+  FileBarChart2,
   KeyRound,
   Lock,
   MonitorPlay,
   Plus,
+  RefreshCw,
   Server,
   ShieldAlert,
   StopCircle,
@@ -32,6 +34,7 @@ import {
   Zap,
 } from 'lucide-react';
 import { KpiTile, ModalShell, Panel, PanelHeader, StatusText } from '../components/ui';
+import { ExecutiveReportModal } from '../components/ExecutiveReportModal';
 import { apiFetch } from '../api';
 import { canPerform, permissionDeniedReason } from '../rbac';
 import type {
@@ -55,29 +58,57 @@ function TooltipStyle() {
 function AnimatedRiskGauge({
   postureScore,
   aiRiskScore,
+  telemetryTick,
+  onRefreshTelemetry,
 }: {
   postureScore: number;
   aiRiskScore: number;
+  telemetryTick: number;
+  onRefreshTelemetry?: () => Promise<void>;
 }) {
   const target = Math.max(0, Math.min(100, Math.round(postureScore)));
+  const riskTarget = Math.max(0, Math.min(100, Math.round(aiRiskScore)));
   const [displayScore, setDisplayScore] = useState(target);
   const [arcScore, setArcScore] = useState(0);
+  const [riskArcScore, setRiskArcScore] = useState(0);
+  const [delta, setDelta] = useState<number>(0);
+  const [pulseKey, setPulseKey] = useState(0);
+  const [refreshing, setRefreshing] = useState(false);
+  const prevTargetRef = useRef<number>(target);
+  const isFirstMountRef = useRef<boolean>(true);
 
   useEffect(() => {
-    const raf = window.requestAnimationFrame(() => setArcScore(target));
+    const raf = window.requestAnimationFrame(() => {
+      setArcScore(target);
+      setRiskArcScore(riskTarget);
+    });
     return () => window.cancelAnimationFrame(raf);
-  }, [target]);
+  }, [target, riskTarget]);
+
+  useEffect(() => {
+    if (isFirstMountRef.current) {
+      isFirstMountRef.current = false;
+      prevTargetRef.current = target;
+      return;
+    }
+    const diff = target - prevTargetRef.current;
+    if (diff !== 0) {
+      setDelta(diff);
+      prevTargetRef.current = target;
+    }
+    setPulseKey((k) => k + 1);
+  }, [target, telemetryTick]);
 
   useEffect(() => {
     const startVal = displayScore;
     if (startVal === target) return;
-    const durationMs = 650;
+    const durationMs = 780;
     const startTime = performance.now();
     let frameId = 0;
 
     const tick = (now: number) => {
       const progress = Math.min(1, (now - startTime) / durationMs);
-      const eased = 1 - Math.pow(1 - progress, 3);
+      const eased = 1 - Math.pow(1 - progress, 4);
       setDisplayScore(Math.round(startVal + (target - startVal) * eased));
       if (progress < 1) {
         frameId = window.requestAnimationFrame(tick);
@@ -88,68 +119,181 @@ function AnimatedRiskGauge({
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [target]);
 
-  const color = target >= 85 ? '#10b981' : target >= 70 ? '#f59e0b' : '#ef4444';
+  const tier = target >= 85 ? 'Optimal' : target >= 70 ? 'Elevated' : 'Critical';
+  const primaryColor = target >= 85 ? '#10b981' : target >= 70 ? '#f59e0b' : '#ef4444';
+  const gradEndColor = target >= 85 ? '#06b6d4' : target >= 70 ? '#fbbf24' : '#f43f5e';
+  const riskArcColor = target >= 85 ? '#38bdf8' : target >= 70 ? '#fb923c' : '#f87171';
   const glow =
     target >= 85
-      ? 'drop-shadow(0 0 8px rgba(16, 185, 129, 0.45))'
+      ? 'drop-shadow(0 0 8px rgba(16, 185, 129, 0.48))'
       : target >= 70
-      ? 'drop-shadow(0 0 8px rgba(245, 158, 11, 0.45))'
-      : 'drop-shadow(0 0 8px rgba(239, 68, 68, 0.5))';
+      ? 'drop-shadow(0 0 8px rgba(245, 158, 11, 0.5))'
+      : 'drop-shadow(0 0 9px rgba(239, 68, 68, 0.58))';
 
-  const size = 78;
-  const strokeWidth = 8;
-  const radius = (size - strokeWidth) / 2;
-  const circumference = 2 * Math.PI * radius;
-  const dashOffset = circumference - (arcScore / 100) * circumference;
+  const size = 90;
+  const outerStroke = 8;
+  const innerStroke = 4;
+  const outerRadius = (size - outerStroke) / 2 - 2;
+  const innerRadius = outerRadius - 10;
+  const outerCirc = 2 * Math.PI * outerRadius;
+  const innerCirc = 2 * Math.PI * innerRadius;
+  const outerOffset = outerCirc - (arcScore / 100) * outerCirc;
+  const innerOffset = innerCirc - (riskArcScore / 100) * innerCirc;
+
+  const gradId = `ai-risk-grad-${tier.toLowerCase()}`;
+  const ticks = [0, 1, 2, 3, 4, 5, 6, 7];
+
+  async function handleRefreshClick() {
+    if (!onRefreshTelemetry || refreshing) return;
+    setRefreshing(true);
+    setPulseKey((k) => k + 1);
+    try {
+      await onRefreshTelemetry();
+    } finally {
+      window.setTimeout(() => setRefreshing(false), 450);
+    }
+  }
 
   return (
-    <div className="bg-[#0e1628] border border-[#22324f] rounded-xl p-5 flex items-center justify-between gap-2 min-h-[126px] transition-colors duration-500">
-      <div className="min-w-0">
+    <div className="relative bg-[#0e1628] border border-[#22324f] rounded-xl p-4 sm:p-5 flex items-center justify-between gap-2 min-h-[126px] transition-colors duration-500 overflow-hidden">
+      <div className="min-w-0 flex flex-col justify-between h-full">
         <div className="text-sm font-medium text-slate-300 leading-snug flex items-center gap-1.5">
-          <span>AI Risk Gauge</span>
-          <span
-            className="inline-block w-2 h-2 rounded-full transition-colors duration-500 animate-pulse"
-            style={{ backgroundColor: color }}
-            aria-hidden="true"
-          />
+          <span className="truncate">AI Risk Gauge</span>
+          {onRefreshTelemetry && (
+            <button
+              type="button"
+              onClick={() => void handleRefreshClick()}
+              title="Refresh telemetry & animate gauge"
+              aria-label="Refresh AI risk telemetry"
+              className="p-1 rounded-md text-slate-400 hover:text-cyan-300 hover:bg-[#172642] transition-colors cursor-pointer shrink-0"
+            >
+              <RefreshCw size={12} className={refreshing ? 'animate-spin text-cyan-300' : ''} />
+            </button>
+          )}
         </div>
-        <div className="text-3xl font-bold font-mono tabular-nums text-white mt-2 transition-all duration-300">
-          {displayScore}
-          <span className="text-sm text-slate-400 font-normal">/100</span>
+        <div className="flex items-baseline gap-1.5 mt-1.5">
+          <span className="text-3xl font-bold font-mono tabular-nums text-white transition-colors duration-300">
+            {displayScore}
+          </span>
+          <span className="text-xs text-slate-400 font-mono">/100</span>
         </div>
-        <div className="text-[13px] text-slate-400 mt-1 transition-colors duration-500">
-          Risk idx: <span className="font-mono font-medium" style={{ color }}>{aiRiskScore}</span>
+        <div className="text-xs text-slate-300 mt-1 flex flex-wrap items-center gap-x-2 gap-y-0.5">
+          <span className="font-semibold transition-colors duration-500" style={{ color: primaryColor }}>
+            {tier}
+          </span>
+          <span className="text-slate-600">·</span>
+          <span className="font-mono text-slate-400">
+            Risk <strong style={{ color: riskArcColor }}>{aiRiskScore}</strong>
+          </span>
+          {delta !== 0 && (
+            <span
+              className={`font-mono font-semibold text-[11px] ${
+                delta > 0 ? 'text-emerald-400' : 'text-rose-400'
+              }`}
+            >
+              {delta > 0 ? `+${delta}` : delta}
+            </span>
+          )}
         </div>
       </div>
-      <div className="relative w-[78px] h-[78px] shrink-0" role="img" aria-label={`AI security posture score ${target} out of 100`}>
-        <svg width={size} height={size} viewBox={`0 0 ${size} ${size}`} className="-rotate-90 overflow-visible">
-          <circle
-            cx={size / 2}
-            cy={size / 2}
-            r={radius}
-            fill="none"
-            stroke="#1e2f4c"
-            strokeWidth={strokeWidth}
+
+      <div
+        className="relative w-[90px] h-[90px] shrink-0 flex items-center justify-center"
+        role="img"
+        aria-label={`AI security posture score ${target} out of 100 (${tier}), risk index ${aiRiskScore}`}
+      >
+        {pulseKey > 0 && (
+          <div
+            key={pulseKey}
+            className="gauge-refresh-ring absolute inset-0 rounded-full border-2"
+            style={{ borderColor: primaryColor }}
+            aria-hidden="true"
           />
+        )}
+        <svg width={size} height={size} viewBox={`0 0 ${size} ${size}`} className="-rotate-90 overflow-visible">
+          <defs>
+            <linearGradient id={gradId} x1="0%" y1="0%" x2="100%" y2="100%">
+              <stop offset="0%" stopColor={primaryColor} />
+              <stop offset="100%" stopColor={gradEndColor} />
+            </linearGradient>
+          </defs>
+
+          {/* Subtle calibrated radial ticks */}
+          {ticks.map((i) => {
+            const angle = (i * 45 * Math.PI) / 180;
+            const x1 = size / 2 + (outerRadius + 5) * Math.cos(angle);
+            const y1 = size / 2 + (outerRadius + 5) * Math.sin(angle);
+            const x2 = size / 2 + (outerRadius + 8) * Math.cos(angle);
+            const y2 = size / 2 + (outerRadius + 8) * Math.sin(angle);
+            return (
+              <line
+                key={i}
+                x1={x1}
+                y1={y1}
+                x2={x2}
+                y2={y2}
+                stroke="#2c436b"
+                strokeWidth={1.25}
+                strokeLinecap="round"
+              />
+            );
+          })}
+
+          {/* Outer posture track */}
           <circle
             cx={size / 2}
             cy={size / 2}
-            r={radius}
+            r={outerRadius}
             fill="none"
-            stroke={color}
-            strokeWidth={strokeWidth}
+            stroke="#1b2c48"
+            strokeWidth={outerStroke}
+          />
+          {/* Outer smooth animated posture arc */}
+          <circle
+            cx={size / 2}
+            cy={size / 2}
+            r={outerRadius}
+            fill="none"
+            stroke={`url(#${gradId})`}
+            strokeWidth={outerStroke}
             strokeLinecap="round"
-            strokeDasharray={circumference}
-            strokeDashoffset={dashOffset}
-            style={{
-              transition: 'stroke-dashoffset 700ms cubic-bezier(0.22, 1, 0.36, 1), stroke 450ms ease, filter 450ms ease',
-              filter: glow,
-            }}
+            strokeDasharray={outerCirc}
+            strokeDashoffset={outerOffset}
+            className="gauge-arc-smooth"
+            style={{ filter: glow }}
+          />
+
+          {/* Inner AI risk index track */}
+          <circle
+            cx={size / 2}
+            cy={size / 2}
+            r={innerRadius}
+            fill="none"
+            stroke="#152238"
+            strokeWidth={innerStroke}
+          />
+          {/* Inner counter-rotating risk index arc */}
+          <circle
+            cx={size / 2}
+            cy={size / 2}
+            r={innerRadius}
+            fill="none"
+            stroke={riskArcColor}
+            strokeWidth={innerStroke}
+            strokeLinecap="round"
+            strokeOpacity={0.85}
+            strokeDasharray={innerCirc}
+            strokeDashoffset={innerOffset}
+            className="gauge-arc-inner"
+            transform={`rotate(180 ${size / 2} ${size / 2})`}
           />
         </svg>
-        <div className="absolute inset-0 flex items-center justify-center">
-          <span className="text-xs font-mono font-semibold text-slate-200 tabular-nums">
+        <div className="absolute inset-0 flex flex-col items-center justify-center pointer-events-none">
+          <span className="text-sm font-mono font-bold text-white tabular-nums leading-none">
             {displayScore}%
+          </span>
+          <span className="text-[9px] font-mono text-slate-400 uppercase tracking-wider mt-0.5 leading-none">
+            Safe
           </span>
         </div>
       </div>
@@ -247,13 +391,21 @@ export function OverviewModule({
 }) {
   const [confirmClearOpen, setConfirmClearOpen] = useState(false);
   const [vaultQuickOpen, setVaultQuickOpen] = useState(false);
+  const [execReportOpen, setExecReportOpen] = useState(false);
   const [selectedVaultId, setSelectedVaultId] = useState('');
   const [busyAction, setBusyAction] = useState<'clear' | 'reset' | 'checkout' | null>(null);
   const [trendRange, setTrendRange] = useState<7 | 14 | 30>(30);
   const [trendData, setTrendData] = useState<RiskTrendResponse | null>(null);
+  const [telemetryTick, setTelemetryTick] = useState(0);
   const [showRiskSeries, setShowRiskSeries] = useState(true);
   const [showAnomaliesSeries, setShowAnomaliesSeries] = useState(true);
   const [showFlaggedSeries, setShowFlaggedSeries] = useState(true);
+
+  useEffect(() => {
+    if (data) {
+      setTelemetryTick((t) => t + 1);
+    }
+  }, [data]);
 
   useEffect(() => {
     let active = true;
@@ -519,6 +671,13 @@ export function OverviewModule({
           >
             <Plus size={15} /> New JIT Request
           </button>
+          <button
+            type="button"
+            onClick={() => setExecReportOpen(true)}
+            className="px-3.5 py-2 rounded-lg bg-emerald-600 hover:bg-emerald-500 text-white text-sm font-semibold inline-flex items-center gap-2 cursor-pointer whitespace-nowrap"
+          >
+            <FileBarChart2 size={15} /> Executive Report
+          </button>
         </div>
 
         <div className="flex items-center gap-2.5">
@@ -621,8 +780,13 @@ export function OverviewModule({
           icon={<KeyRound size={18} />}
         />
 
-        {/* Animated SVG AI Security Risk Gauge */}
-        <AnimatedRiskGauge postureScore={kpis.postureScore} aiRiskScore={aiRiskScore} />
+        {/* Animated Dual-Arc SVG AI Security Risk Gauge */}
+        <AnimatedRiskGauge
+          postureScore={kpis.postureScore}
+          aiRiskScore={aiRiskScore}
+          telemetryTick={telemetryTick}
+          onRefreshTelemetry={onRefresh}
+        />
       </div>
 
       {/* Interactive 30-Day Risk Score Trend Chart */}
@@ -1095,6 +1259,13 @@ export function OverviewModule({
           </div>
         </div>
       </ModalShell>
+      {/* Executive Summary Report Modal (PDF & Excel Export) */}
+      <ExecutiveReportModal
+        open={execReportOpen}
+        initialDays={trendRange}
+        onClose={() => setExecReportOpen(false)}
+        onNotify={onNotify}
+      />
     </div>
   );
 }
