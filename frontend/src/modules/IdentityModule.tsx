@@ -1,8 +1,8 @@
 import { useMemo, useState } from 'react';
-import { Download, Pencil, Plus, Search, ShieldCheck, Upload, UserCheck, UserX } from 'lucide-react';
+import { Download, Pencil, Plus, Search, ShieldCheck, Trash2, Upload, UserCheck, UserX } from 'lucide-react';
 import { KpiTile, ModalShell, Panel, PanelHeader, StatusText, TabStrip } from '../components/ui';
 import { apiFetch } from '../api';
-import { canPerform, permissionDeniedReason } from '../rbac';
+import { canPerform, getRolePermissions, permissionDeniedReason } from '../rbac';
 import { BANKING_ROLES } from '../types';
 import { downloadCsvFile, parseCsvObjects } from '../utils/csv';
 import type { PamUser } from '../types';
@@ -44,6 +44,7 @@ export function IdentityModule({
   const [role, setRole] = useState('CBS Administrator');
   const [mfaMethod, setMfaMethod] = useState<PamUser['mfaMethod']>('WebAuthn');
   const [status, setStatus] = useState<PamUser['status']>('Active');
+  const [passphrase, setPassphrase] = useState('');
 
   const [importOpen, setImportOpen] = useState(false);
   const [csvText, setCsvText] = useState(SAMPLE_USERS_CSV);
@@ -87,9 +88,10 @@ export function IdentityModule({
     setEmail('');
     setDepartment('Core Banking');
     setBranch('HQ — Addis Ababa');
-    setRole('CBS Administrator');
+    setRole('System Administrator');
     setMfaMethod('WebAuthn');
     setStatus('Active');
+    setPassphrase('');
     setFormOpen(true);
   }
 
@@ -103,6 +105,7 @@ export function IdentityModule({
     setRole(u.roles[0] || 'Access Requester');
     setMfaMethod(u.mfaMethod);
     setStatus(u.status);
+    setPassphrase('');
     setFormOpen(true);
   }
 
@@ -117,12 +120,13 @@ export function IdentityModule({
             email,
             department,
             branch,
-            roles: [role, 'Access Requester'].filter((v, i, arr) => arr.indexOf(v) === i),
+            roles: [role],
             mfaMethod,
             status,
+            ...(passphrase.trim().length >= 6 ? { passphrase: passphrase.trim() } : {}),
           }),
         });
-        onNotify(`Updated identity ${username}.`, 'success');
+        onNotify(`Updated RBAC user ${username}.`, 'success');
       } else {
         await apiFetch('/api/v1/users', {
           method: 'POST',
@@ -132,16 +136,27 @@ export function IdentityModule({
             email,
             department,
             branch,
-            roles: [role, 'Access Requester'],
+            roles: [role],
             mfaMethod,
+            passphrase: passphrase.trim(),
           }),
         });
-        onNotify(`Provisioned privileged identity ${username}.`, 'success');
+        onNotify(`Created RBAC user ${username} (${role}). They can now sign in with their credentials.`, 'success');
       }
       setFormOpen(false);
       await onRefresh();
     } catch (err) {
       onNotify(err instanceof Error ? err.message : 'Failed to save user', 'error');
+    }
+  }
+
+  async function handleDeleteUser(user: PamUser) {
+    try {
+      await apiFetch(`/api/v1/users/${user.id}`, { method: 'DELETE' });
+      await onRefresh();
+      onNotify(`Deleted RBAC user ${user.username}.`, 'info');
+    } catch (err) {
+      onNotify(err instanceof Error ? err.message : 'Failed to delete user', 'error');
     }
   }
 
@@ -356,25 +371,38 @@ export function IdentityModule({
                         >
                           <Pencil size={12} />
                         </button>
-                        {user.status === 'Active' ? (
+                        {user.username.toLowerCase() !== 'admin' && (
+                          user.status === 'Active' ? (
+                            <button
+                              type="button"
+                              disabled={!canManage}
+                              title={canManage ? 'Disable identity' : permissionDeniedReason(currentOperator, 'users:manage')}
+                              onClick={() => handleStatusChange(user, 'Disabled')}
+                              className="text-xs text-rose-400 hover:text-rose-300 disabled:opacity-35 inline-flex items-center gap-1 cursor-pointer"
+                            >
+                              <UserX size={13} /> Disable
+                            </button>
+                          ) : (
+                            <button
+                              type="button"
+                              disabled={!canManage}
+                              title={canManage ? 'Activate identity' : permissionDeniedReason(currentOperator, 'users:manage')}
+                              onClick={() => handleStatusChange(user, 'Active')}
+                              className="text-xs text-emerald-400 hover:text-emerald-300 disabled:opacity-35 inline-flex items-center gap-1 cursor-pointer"
+                            >
+                              <UserCheck size={13} /> Activate
+                            </button>
+                          )
+                        )}
+                        {user.username.toLowerCase() !== 'admin' && canManage && (
                           <button
                             type="button"
-                            disabled={!canManage}
-                            title={canManage ? 'Disable identity' : permissionDeniedReason(currentOperator, 'users:manage')}
-                            onClick={() => handleStatusChange(user, 'Disabled')}
-                            className="text-xs text-rose-400 hover:text-rose-300 disabled:opacity-35 inline-flex items-center gap-1 cursor-pointer"
+                            title="Delete RBAC user"
+                            onClick={() => void handleDeleteUser(user)}
+                            className="p-1.5 text-slate-500 hover:text-rose-400 rounded-md cursor-pointer"
+                            aria-label={`Delete ${user.username}`}
                           >
-                            <UserX size={13} /> Disable
-                          </button>
-                        ) : (
-                          <button
-                            type="button"
-                            disabled={!canManage}
-                            title={canManage ? 'Activate identity' : permissionDeniedReason(currentOperator, 'users:manage')}
-                            onClick={() => handleStatusChange(user, 'Active')}
-                            className="text-xs text-emerald-400 hover:text-emerald-300 disabled:opacity-35 inline-flex items-center gap-1 cursor-pointer"
-                          >
-                            <UserCheck size={13} /> Activate
+                            <Trash2 size={12} />
                           </button>
                         )}
                       </div>
@@ -389,26 +417,32 @@ export function IdentityModule({
 
       {tab === 'roles' && (
         <Panel>
-          <PanelHeader title="14 Banking PAM Roles & Separation of Duties" subtitle="No administrator automatically inherits conflicting maker-checker or audit responsibilities." />
+          <PanelHeader title="14 Banking PAM Roles & Separation of Duties" subtitle="Only the bootstrap admin account starts assigned. Create all other users with least-privilege RBAC roles." />
           <div className="overflow-x-auto">
             <table className="w-full text-left text-xs">
               <thead className="text-[11px] text-slate-400 border-b border-[#172338] bg-[#0c1220]">
                 <tr>
                   <th className="py-2.5 px-4 font-medium">Role Name</th>
                   <th className="py-2.5 px-4 font-medium">Primary Responsibility</th>
+                  <th className="py-2.5 px-4 font-medium">Granted Permissions</th>
                   <th className="py-2.5 px-4 font-medium">Separation of Duties Constraint</th>
                   <th className="py-2.5 px-4 font-medium text-right">Assigned</th>
                 </tr>
               </thead>
               <tbody className="divide-y divide-[#172338]">
-                {BANKING_ROLES.map((r) => (
-                  <tr key={r.role} className="hover:bg-[#131d30]">
-                    <td className="py-3 px-4 font-medium text-slate-100">{r.role}</td>
-                    <td className="py-3 px-4 text-slate-300">{r.scope}</td>
-                    <td className="py-3 px-4 text-amber-300/90">{r.sod}</td>
-                    <td className="py-3 px-4 font-mono tabular-nums text-right text-slate-200">{r.users}</td>
-                  </tr>
-                ))}
+                {BANKING_ROLES.map((r) => {
+                  const assignedCount = users.filter((u) => u.roles.includes(r.role)).length;
+                  const perms = getRolePermissions(r.role);
+                  return (
+                    <tr key={r.role} className="hover:bg-[#131d30]">
+                      <td className="py-3 px-4 font-medium text-slate-100 whitespace-nowrap">{r.role}</td>
+                      <td className="py-3 px-4 text-slate-300">{r.scope}</td>
+                      <td className="py-3 px-4 font-mono text-[11px] text-cyan-300">{perms.length} perm(s)</td>
+                      <td className="py-3 px-4 text-amber-300/90">{r.sod}</td>
+                      <td className="py-3 px-4 font-mono tabular-nums text-right text-slate-200">{assignedCount}</td>
+                    </tr>
+                  );
+                })}
               </tbody>
             </table>
           </div>
@@ -515,6 +549,20 @@ export function IdentityModule({
               </select>
             </label>
           </div>
+          <label className="block">
+            <span className="text-slate-400 block mb-1">
+              {editingId ? 'Reset Passphrase (optional, min 6 chars)' : 'Initial Sign-In Passphrase (min 6 chars)'}
+            </span>
+            <input
+              type="password"
+              required={!editingId}
+              minLength={6}
+              value={passphrase}
+              onChange={(e) => setPassphrase(e.target.value)}
+              placeholder={editingId ? 'Leave blank to keep existing passphrase' : 'Set temporary password for first login'}
+              className="w-full px-3 py-2 bg-[#0b111e] border border-[#1e2d48] rounded-lg text-slate-100"
+            />
+          </label>
           {editingId && (
             <label className="block">
               <span className="text-slate-400 block mb-1">Lifecycle Status</span>

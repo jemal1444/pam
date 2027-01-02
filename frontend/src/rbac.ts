@@ -1,3 +1,5 @@
+import type { PamUser } from './types';
+
 export type PermissionKey =
   | 'assets:manage'
   | 'users:manage'
@@ -16,34 +18,59 @@ export type PermissionKey =
   | 'siem:contain'
   | 'audit:export';
 
+const ALL_PERMISSIONS: PermissionKey[] = [
+  'assets:manage',
+  'users:manage',
+  'vault:manage',
+  'vault:rotate',
+  'vault:checkout',
+  'jit:request',
+  'jit:approve',
+  'jit:revoke',
+  'session:launch',
+  'session:terminate',
+  'ueba:triage',
+  'network:propose',
+  'network:approve',
+  'vendors:manage',
+  'siem:contain',
+  'audit:export',
+];
+
 export const OPERATOR_ROLES: Record<string, string[]> = {
-  'sara.approver': ['IS Security Officer', 'Access Approver'],
-  'abebe.cbs': ['CBS Administrator', 'Access Requester'],
-  'hiwot.swift': ['SWIFT Security Officer', 'Access Approver'],
-  'mulu.soc': ['SOC Analyst', 'PAM Security Administrator'],
-  'tigist.audit': ['Internal Auditor'],
+  admin: ['PAM Super Administrator'],
 };
 
-const ROLE_PERMISSIONS: Record<string, PermissionKey[]> = {
-  'IS Security Officer': [
+const dynamicUserRoles = new Map<string, string[]>();
+
+export function syncRbacUsers(userList: PamUser[]): void {
+  dynamicUserRoles.clear();
+  for (const u of userList) {
+    if (u?.username && Array.isArray(u.roles)) {
+      dynamicUserRoles.set(u.username.toLowerCase(), u.roles);
+    }
+  }
+}
+
+export const ROLE_PERMISSIONS: Record<string, PermissionKey[]> = {
+  'PAM Super Administrator': ALL_PERMISSIONS,
+  'PAM Security Administrator': [
     'assets:manage',
     'users:manage',
     'vault:manage',
     'vault:rotate',
-    'vault:checkout',
-    'jit:request',
-    'jit:approve',
-    'jit:revoke',
+    'network:propose',
+    'vendors:manage',
     'session:launch',
     'session:terminate',
     'ueba:triage',
-    'network:propose',
-    'network:approve',
-    'vendors:manage',
     'siem:contain',
     'audit:export',
   ],
-  'Access Approver': ['jit:approve', 'jit:revoke', 'network:approve', 'audit:export'],
+  'IS Security Officer': ALL_PERMISSIONS,
+  'System Administrator': ['vault:checkout', 'jit:request', 'session:launch'],
+  'Database Administrator': ['vault:checkout', 'jit:request', 'session:launch'],
+  'Network Administrator': ['vault:checkout', 'jit:request', 'session:launch', 'network:propose'],
   'SWIFT Security Officer': [
     'vault:rotate',
     'vault:checkout',
@@ -56,31 +83,26 @@ const ROLE_PERMISSIONS: Record<string, PermissionKey[]> = {
   ],
   'CBS Administrator': ['vault:checkout', 'jit:request', 'session:launch'],
   'Access Requester': ['vault:checkout', 'jit:request', 'session:launch'],
-  'SOC Analyst': ['session:terminate', 'ueba:triage', 'siem:contain', 'network:approve', 'audit:export'],
-  'PAM Security Administrator': [
-    'assets:manage',
-    'vault:manage',
-    'vault:rotate',
-    'network:propose',
-    'vendors:manage',
-    'session:terminate',
-    'ueba:triage',
-    'siem:contain',
-    'audit:export',
-  ],
+  'Access Approver': ['jit:approve', 'jit:revoke', 'network:approve', 'audit:export'],
   'Internal Auditor': ['audit:export'],
+  'SOC Analyst': ['session:terminate', 'ueba:triage', 'siem:contain', 'network:approve', 'audit:export'],
+  'Vendor Administrator': ['jit:request', 'session:launch'],
+  'Executive Management': ['audit:export'],
 };
 
 export const OPERATOR_SUMMARIES: Record<string, string> = {
-  'sara.approver': 'Full security governance, user/asset CRUD, JIT & network approvals',
-  'abebe.cbs': 'Submit JIT requests, checkout leases, launch approved sessions',
-  'hiwot.swift': 'Dual-custody SWIFT approver, vendor governance, vault rotation',
-  'mulu.soc': 'SOC triage, session termination, containment playbooks, vault admin',
-  'tigist.audit': 'Read-only oversight, hash-chain verification & compliance exports',
+  admin: 'Bootstrap Super Administrator — configure assets, Jump Server, Vault, and create all RBAC users',
 };
 
 export function getOperatorRoles(subject: string): string[] {
-  return OPERATOR_ROLES[subject] ?? ['Access Requester'];
+  const key = subject.toLowerCase();
+  const dyn = dynamicUserRoles.get(key);
+  if (dyn && dyn.length > 0) return dyn;
+  return OPERATOR_ROLES[key] ?? ['Access Requester'];
+}
+
+export function getRolePermissions(role: string): PermissionKey[] {
+  return ROLE_PERMISSIONS[role] ?? [];
 }
 
 export function canPerform(subject: string, perm: PermissionKey): boolean {

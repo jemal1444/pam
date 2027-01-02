@@ -1,18 +1,18 @@
-import { useMemo, useState } from 'react';
+import { useEffect, useMemo, useState } from 'react';
 import {
   ResponsiveContainer,
   AreaChart,
   Area,
   BarChart,
   Bar,
+  ComposedChart,
+  Line,
+  ReferenceLine,
   Cell,
   XAxis,
   YAxis,
   CartesianGrid,
   Tooltip,
-  RadialBarChart,
-  RadialBar,
-  PolarAngleAxis,
 } from 'recharts';
 import {
   AlertTriangle,
@@ -52,6 +52,170 @@ function TooltipStyle() {
   };
 }
 
+function AnimatedRiskGauge({
+  postureScore,
+  aiRiskScore,
+}: {
+  postureScore: number;
+  aiRiskScore: number;
+}) {
+  const target = Math.max(0, Math.min(100, Math.round(postureScore)));
+  const [displayScore, setDisplayScore] = useState(target);
+  const [arcScore, setArcScore] = useState(0);
+
+  useEffect(() => {
+    const raf = window.requestAnimationFrame(() => setArcScore(target));
+    return () => window.cancelAnimationFrame(raf);
+  }, [target]);
+
+  useEffect(() => {
+    const startVal = displayScore;
+    if (startVal === target) return;
+    const durationMs = 650;
+    const startTime = performance.now();
+    let frameId = 0;
+
+    const tick = (now: number) => {
+      const progress = Math.min(1, (now - startTime) / durationMs);
+      const eased = 1 - Math.pow(1 - progress, 3);
+      setDisplayScore(Math.round(startVal + (target - startVal) * eased));
+      if (progress < 1) {
+        frameId = window.requestAnimationFrame(tick);
+      }
+    };
+    frameId = window.requestAnimationFrame(tick);
+    return () => window.cancelAnimationFrame(frameId);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [target]);
+
+  const color = target >= 85 ? '#10b981' : target >= 70 ? '#f59e0b' : '#ef4444';
+  const glow =
+    target >= 85
+      ? 'drop-shadow(0 0 8px rgba(16, 185, 129, 0.45))'
+      : target >= 70
+      ? 'drop-shadow(0 0 8px rgba(245, 158, 11, 0.45))'
+      : 'drop-shadow(0 0 8px rgba(239, 68, 68, 0.5))';
+
+  const size = 78;
+  const strokeWidth = 8;
+  const radius = (size - strokeWidth) / 2;
+  const circumference = 2 * Math.PI * radius;
+  const dashOffset = circumference - (arcScore / 100) * circumference;
+
+  return (
+    <div className="bg-[#0e1628] border border-[#22324f] rounded-xl p-5 flex items-center justify-between gap-2 min-h-[126px] transition-colors duration-500">
+      <div className="min-w-0">
+        <div className="text-sm font-medium text-slate-300 leading-snug flex items-center gap-1.5">
+          <span>AI Risk Gauge</span>
+          <span
+            className="inline-block w-2 h-2 rounded-full transition-colors duration-500 animate-pulse"
+            style={{ backgroundColor: color }}
+            aria-hidden="true"
+          />
+        </div>
+        <div className="text-3xl font-bold font-mono tabular-nums text-white mt-2 transition-all duration-300">
+          {displayScore}
+          <span className="text-sm text-slate-400 font-normal">/100</span>
+        </div>
+        <div className="text-[13px] text-slate-400 mt-1 transition-colors duration-500">
+          Risk idx: <span className="font-mono font-medium" style={{ color }}>{aiRiskScore}</span>
+        </div>
+      </div>
+      <div className="relative w-[78px] h-[78px] shrink-0" role="img" aria-label={`AI security posture score ${target} out of 100`}>
+        <svg width={size} height={size} viewBox={`0 0 ${size} ${size}`} className="-rotate-90 overflow-visible">
+          <circle
+            cx={size / 2}
+            cy={size / 2}
+            r={radius}
+            fill="none"
+            stroke="#1e2f4c"
+            strokeWidth={strokeWidth}
+          />
+          <circle
+            cx={size / 2}
+            cy={size / 2}
+            r={radius}
+            fill="none"
+            stroke={color}
+            strokeWidth={strokeWidth}
+            strokeLinecap="round"
+            strokeDasharray={circumference}
+            strokeDashoffset={dashOffset}
+            style={{
+              transition: 'stroke-dashoffset 700ms cubic-bezier(0.22, 1, 0.36, 1), stroke 450ms ease, filter 450ms ease',
+              filter: glow,
+            }}
+          />
+        </svg>
+        <div className="absolute inset-0 flex items-center justify-center">
+          <span className="text-xs font-mono font-semibold text-slate-200 tabular-nums">
+            {displayScore}%
+          </span>
+        </div>
+      </div>
+    </div>
+  );
+}
+
+type RiskTrendPoint = {
+  date: string;
+  label: string;
+  riskScore: number;
+  anomalies: number;
+  criticalAnomalies: number;
+  flaggedSessions: number;
+  blockedEvents: number;
+  accessCount: number;
+};
+
+type RiskTrendResponse = {
+  days: number;
+  rangeStart: string;
+  rangeEnd: string;
+  summary: {
+    peakRisk: number;
+    avgRisk: number;
+    totalAnomalies: number;
+    totalFlaggedSessions: number;
+    totalBlocked: number;
+  };
+  points: RiskTrendPoint[];
+};
+
+function RiskTrendTooltip({
+  active,
+  payload,
+}: {
+  active?: boolean;
+  payload?: Array<{ payload: RiskTrendPoint }>;
+}) {
+  if (!active || !payload || payload.length === 0) return null;
+  const p = payload[0].payload;
+  return (
+    <div className="bg-[#0c1426] border border-[#2b426a] rounded-xl px-3.5 py-2.5 text-xs shadow-xl space-y-1">
+      <div className="font-semibold text-white font-mono">{p.date}</div>
+      <div className="flex justify-between gap-4 text-slate-300">
+        <span>Risk Score</span>
+        <span className={`font-mono font-semibold ${p.riskScore >= 80 ? 'text-rose-400' : p.riskScore >= 60 ? 'text-amber-400' : 'text-cyan-300'}`}>
+          {p.riskScore} / 100
+        </span>
+      </div>
+      <div className="flex justify-between gap-4 text-slate-300">
+        <span>Anomalies</span>
+        <span className="font-mono text-amber-300">{p.anomalies}</span>
+      </div>
+      <div className="flex justify-between gap-4 text-slate-300">
+        <span>Flagged Sessions</span>
+        <span className="font-mono text-rose-300">{p.flaggedSessions}</span>
+      </div>
+      <div className="flex justify-between gap-4 text-slate-400">
+        <span>Blocked / Access</span>
+        <span className="font-mono">{p.blockedEvents} / {p.accessCount}</span>
+      </div>
+    </div>
+  );
+}
+
 export function OverviewModule({
   data,
   users,
@@ -85,9 +249,29 @@ export function OverviewModule({
   const [vaultQuickOpen, setVaultQuickOpen] = useState(false);
   const [selectedVaultId, setSelectedVaultId] = useState('');
   const [busyAction, setBusyAction] = useState<'clear' | 'reset' | 'checkout' | null>(null);
+  const [trendRange, setTrendRange] = useState<7 | 14 | 30>(30);
+  const [trendData, setTrendData] = useState<RiskTrendResponse | null>(null);
+  const [showRiskSeries, setShowRiskSeries] = useState(true);
+  const [showAnomaliesSeries, setShowAnomaliesSeries] = useState(true);
+  const [showFlaggedSeries, setShowFlaggedSeries] = useState(true);
+
+  useEffect(() => {
+    let active = true;
+    apiFetch<RiskTrendResponse>(`/api/v1/intelligence/risk-trend?days=${trendRange}`)
+      .then((res) => {
+        if (active) setTrendData(res);
+      })
+      .catch(() => {
+        // leave previous trend state intact on transient errors
+      });
+    return () => {
+      active = false;
+    };
+  }, [trendRange, data]);
 
   const canManageWorkspace = canPerform(currentOperator, 'assets:manage');
   const canCheckout = canPerform(currentOperator, 'vault:checkout');
+  const canRotateVault = canPerform(currentOperator, 'vault:rotate');
   const canTerminate = canPerform(currentOperator, 'session:terminate');
 
   // Derive real risk scores per asset category directly from live API records
@@ -221,19 +405,19 @@ export function OverviewModule({
   const { kpis } = data;
   const isWorkspaceEmpty =
     kpis.totalAssets === 0 &&
-    users.length === 0 &&
+    users.length <= 1 &&
     vaultItems.length === 0 &&
     data.recentSessions.length === 0 &&
     data.pendingRequests.length === 0 &&
     data.topAnomalies.length === 0;
 
-  const postureColor =
-    kpis.postureScore >= 85 ? '#10b981' : kpis.postureScore >= 70 ? '#f59e0b' : '#ef4444';
   const aiRiskScore = Math.max(0, 100 - Math.round(kpis.postureScore));
-  const radialScoreData = [{ name: 'Posture', value: Math.round(kpis.postureScore), fill: postureColor }];
 
   const chosenVaultId = selectedVaultId || vaultItems.find((v) => !v.checkedOutBy)?.id || vaultItems[0]?.id || '';
   const chosenVault = vaultItems.find((v) => v.id === chosenVaultId) ?? null;
+  const lockedByOther = Boolean(
+    chosenVault?.checkedOutBy && chosenVault.checkedOutBy !== currentOperator && !canRotateVault,
+  );
 
   async function handleConfirmClear() {
     setBusyAction('clear');
@@ -369,18 +553,25 @@ export function OverviewModule({
             <Server size={26} />
           </div>
           <div className="max-w-xl mx-auto">
-            <h2 className="text-xl font-semibold text-white">Clean Workspace Ready</h2>
+            <h2 className="text-xl font-semibold text-white">Clean Banking PAM Ready</h2>
             <p className="text-sm text-slate-400 mt-2 leading-relaxed">
-              All sample users, mock assets, vault items, and demo alerts have been cleared. Your SHA-256 audit ledger remains intact. Add your own real banking assets, users, and credentials to begin, or reload the sample dataset at any time.
+              Mock users and operational records are cleared. Only the bootstrap <span className="font-mono text-cyan-300">admin</span> account is active, and your SHA-256 audit ledger is anchored. Start by creating RBAC users, adding remote Jump Server targets, or registering Vault credentials.
             </p>
           </div>
           <div className="flex flex-wrap items-center justify-center gap-3 pt-1">
             <button
               type="button"
-              onClick={() => onNavigate('assets')}
+              onClick={() => onNavigate('identity')}
+              className="px-4 py-2.5 rounded-lg bg-cyan-500 hover:bg-cyan-400 text-slate-950 text-sm font-semibold inline-flex items-center gap-2 cursor-pointer"
+            >
+              <Users size={16} /> Create RBAC Users
+            </button>
+            <button
+              type="button"
+              onClick={() => onNavigate('gateways')}
               className="px-4 py-2.5 rounded-lg bg-blue-600 hover:bg-blue-500 text-white text-sm font-semibold inline-flex items-center gap-2 cursor-pointer"
             >
-              <Server size={16} /> Add Banking Asset
+              <Terminal size={16} /> Connect via Jump Server
             </button>
             <button
               type="button"
@@ -388,13 +579,6 @@ export function OverviewModule({
               className="px-4 py-2.5 rounded-lg bg-[#16243d] hover:bg-[#1f3254] border border-[#2c446e] text-slate-100 text-sm font-medium inline-flex items-center gap-2 cursor-pointer"
             >
               <KeyRound size={16} /> Add Vault Credential
-            </button>
-            <button
-              type="button"
-              onClick={() => onNavigate('identity')}
-              className="px-4 py-2.5 rounded-lg bg-[#16243d] hover:bg-[#1f3254] border border-[#2c446e] text-slate-100 text-sm font-medium inline-flex items-center gap-2 cursor-pointer"
-            >
-              <Users size={16} /> Manage Identities
             </button>
           </div>
         </Panel>
@@ -437,34 +621,183 @@ export function OverviewModule({
           icon={<KeyRound size={18} />}
         />
 
-        {/* Radial AI Security Risk Gauge */}
-        <div className="bg-[#0e1628] border border-[#22324f] rounded-xl p-5 flex items-center justify-between gap-2 min-h-[126px]">
-          <div className="min-w-0">
-            <div className="text-sm font-medium text-slate-300 leading-snug">AI Risk Gauge</div>
-            <div className="text-3xl font-bold font-mono tabular-nums text-white mt-2">
-              {Math.round(kpis.postureScore)}
-              <span className="text-sm text-slate-400 font-normal">/100</span>
+        {/* Animated SVG AI Security Risk Gauge */}
+        <AnimatedRiskGauge postureScore={kpis.postureScore} aiRiskScore={aiRiskScore} />
+      </div>
+
+      {/* Interactive 30-Day Risk Score Trend Chart */}
+      <Panel className="overflow-hidden">
+        <PanelHeader
+          title={`Interactive Risk Score Trend (${trendRange} Days)`}
+          subtitle="Daily privileged access anomaly telemetry computed strictly from live sessions, UEBA events, and audit logs"
+          action={
+            <div className="flex flex-wrap items-center gap-2">
+              <div className="inline-flex items-center bg-[#0a101d] border border-[#243657] rounded-lg p-0.5">
+                {([7, 14, 30] as const).map((d) => (
+                  <button
+                    key={d}
+                    type="button"
+                    onClick={() => setTrendRange(d)}
+                    className={`px-2.5 py-1 text-xs font-mono font-medium rounded-md cursor-pointer transition-colors ${
+                      trendRange === d
+                        ? 'bg-cyan-500 text-slate-950 font-semibold'
+                        : 'text-slate-400 hover:text-white'
+                    }`}
+                  >
+                    {d}D
+                  </button>
+                ))}
+              </div>
             </div>
-            <div className="text-[13px] text-slate-400 mt-1">
-              Risk idx: {aiRiskScore}
+          }
+        />
+        <div className="p-5 space-y-4">
+          <div className="flex flex-wrap items-center justify-between gap-3">
+            <div className="grid grid-cols-2 sm:grid-cols-4 gap-3 flex-1 min-w-[280px]">
+              <div className="bg-[#0a101d] border border-[#1f3152] rounded-lg px-3.5 py-2.5">
+                <div className="text-[11px] text-slate-400">Peak Risk</div>
+                <div className={`text-lg font-mono font-bold tabular-nums ${(trendData?.summary.peakRisk ?? 0) >= 80 ? 'text-rose-400' : (trendData?.summary.peakRisk ?? 0) >= 60 ? 'text-amber-400' : 'text-emerald-400'}`}>
+                  {trendData?.summary.peakRisk ?? 0}<span className="text-xs text-slate-500 font-normal">/100</span>
+                </div>
+              </div>
+              <div className="bg-[#0a101d] border border-[#1f3152] rounded-lg px-3.5 py-2.5">
+                <div className="text-[11px] text-slate-400">Avg Risk</div>
+                <div className="text-lg font-mono font-bold tabular-nums text-white">
+                  {trendData?.summary.avgRisk ?? 0}<span className="text-xs text-slate-500 font-normal">/100</span>
+                </div>
+              </div>
+              <div className="bg-[#0a101d] border border-[#1f3152] rounded-lg px-3.5 py-2.5">
+                <div className="text-[11px] text-slate-400">Total Anomalies</div>
+                <div className="text-lg font-mono font-bold tabular-nums text-amber-300">
+                  {trendData?.summary.totalAnomalies ?? 0}
+                </div>
+              </div>
+              <div className="bg-[#0a101d] border border-[#1f3152] rounded-lg px-3.5 py-2.5">
+                <div className="text-[11px] text-slate-400">Flagged Sessions</div>
+                <div className="text-lg font-mono font-bold tabular-nums text-rose-300">
+                  {trendData?.summary.totalFlaggedSessions ?? 0}
+                </div>
+              </div>
+            </div>
+
+            <div className="flex flex-wrap items-center gap-2 text-xs">
+              <button
+                type="button"
+                onClick={() => setShowRiskSeries((v) => !v)}
+                className={`px-2.5 py-1.5 rounded-md border font-medium cursor-pointer transition-colors ${
+                  showRiskSeries
+                    ? 'bg-cyan-500/15 border-cyan-500/60 text-cyan-200'
+                    : 'bg-[#0a101d] border-[#243657] text-slate-500'
+                }`}
+              >
+                Risk Score
+              </button>
+              <button
+                type="button"
+                onClick={() => setShowAnomaliesSeries((v) => !v)}
+                className={`px-2.5 py-1.5 rounded-md border font-medium cursor-pointer transition-colors ${
+                  showAnomaliesSeries
+                    ? 'bg-amber-500/15 border-amber-500/60 text-amber-200'
+                    : 'bg-[#0a101d] border-[#243657] text-slate-500'
+                }`}
+              >
+                Anomalies
+              </button>
+              <button
+                type="button"
+                onClick={() => setShowFlaggedSeries((v) => !v)}
+                className={`px-2.5 py-1.5 rounded-md border font-medium cursor-pointer transition-colors ${
+                  showFlaggedSeries
+                    ? 'bg-rose-500/15 border-rose-500/60 text-rose-200'
+                    : 'bg-[#0a101d] border-[#243657] text-slate-500'
+                }`}
+              >
+                Flagged Sessions
+              </button>
             </div>
           </div>
-          <div className="w-[74px] h-[74px] shrink-0">
+
+          <div className="h-[280px] w-full">
             <ResponsiveContainer width="100%" height="100%">
-              <RadialBarChart
-                innerRadius="68%"
-                outerRadius="100%"
-                data={radialScoreData}
-                startAngle={90}
-                endAngle={-270}
-              >
-                <PolarAngleAxis type="number" domain={[0, 100]} angleAxisId={0} tick={false} />
-                <RadialBar background={{ fill: '#1e2f4c' }} dataKey="value" cornerRadius={8} />
-              </RadialBarChart>
+              <ComposedChart data={trendData?.points ?? []} margin={{ top: 10, right: 18, left: -12, bottom: 4 }}>
+                <defs>
+                  <linearGradient id="riskTrendGrad" x1="0" y1="0" x2="0" y2="1">
+                    <stop offset="5%" stopColor="#06b6d4" stopOpacity={0.4} />
+                    <stop offset="95%" stopColor="#06b6d4" stopOpacity={0.02} />
+                  </linearGradient>
+                </defs>
+                <CartesianGrid strokeDasharray="3 3" stroke="#1e2f4c" vertical={false} />
+                <XAxis
+                  dataKey="label"
+                  stroke="#94a3b8"
+                  fontSize={12}
+                  tickLine={false}
+                  axisLine={false}
+                  minTickGap={16}
+                />
+                <YAxis
+                  yAxisId="risk"
+                  domain={[0, 100]}
+                  stroke="#94a3b8"
+                  fontSize={12}
+                  tickLine={false}
+                  axisLine={false}
+                />
+                <YAxis
+                  yAxisId="count"
+                  orientation="right"
+                  allowDecimals={false}
+                  stroke="#64748b"
+                  fontSize={12}
+                  tickLine={false}
+                  axisLine={false}
+                />
+                <Tooltip content={<RiskTrendTooltip />} />
+                <ReferenceLine yAxisId="risk" y={60} stroke="#f59e0b" strokeDasharray="4 4" label={{ value: 'High (60)', fill: '#f59e0b', fontSize: 11, position: 'insideTopRight' }} />
+                <ReferenceLine yAxisId="risk" y={80} stroke="#ef4444" strokeDasharray="4 4" label={{ value: 'Critical (80)', fill: '#ef4444', fontSize: 11, position: 'insideTopRight' }} />
+                {showRiskSeries && (
+                  <Area
+                    yAxisId="risk"
+                    type="monotone"
+                    dataKey="riskScore"
+                    name="Risk Score"
+                    stroke="#06b6d4"
+                    strokeWidth={2.5}
+                    fill="url(#riskTrendGrad)"
+                  />
+                )}
+                {showAnomaliesSeries && (
+                  <Bar
+                    yAxisId="count"
+                    dataKey="anomalies"
+                    name="Anomalies"
+                    fill="#f59e0b"
+                    radius={[4, 4, 0, 0]}
+                    barSize={trendRange === 7 ? 24 : 12}
+                  />
+                )}
+                {showFlaggedSeries && (
+                  <Line
+                    yAxisId="count"
+                    type="monotone"
+                    dataKey="flaggedSessions"
+                    name="Flagged Sessions"
+                    stroke="#f43f5e"
+                    strokeWidth={2}
+                    dot={{ r: 2.5, fill: '#f43f5e' }}
+                    activeDot={{ r: 5 }}
+                  />
+                )}
+              </ComposedChart>
             </ResponsiveContainer>
           </div>
+          {(trendData?.summary.peakRisk ?? 0) === 0 && (
+            <div className="text-xs text-slate-400 text-center">
+              Baseline healthy state: zero privileged access anomalies recorded across the last {trendRange} days.
+            </div>
+          )}
         </div>
-      </div>
+      </Panel>
 
       {/* Live Charts Row: Time-Series Area Chart + Risk by Infrastructure Tier */}
       <div className="grid grid-cols-1 lg:grid-cols-2 gap-5">
@@ -698,6 +1031,14 @@ export function OverviewModule({
               </div>
             </div>
           )}
+          {lockedByOther && chosenVault && (
+            <div className="bg-amber-950/50 border border-amber-700/60 text-amber-200 rounded-lg px-3.5 py-2.5 text-xs flex items-center gap-2">
+              <AlertTriangle size={14} className="shrink-0 text-amber-400" />
+              <span>
+                Checkout prevented: exclusively locked by <strong className="font-mono">{chosenVault.checkedOutBy}</strong>. Select another credential or wait until the lease expires.
+              </span>
+            </div>
+          )}
           <div className="flex justify-end gap-2.5 pt-2">
             <button
               type="button"
@@ -708,12 +1049,14 @@ export function OverviewModule({
             </button>
             <button
               type="button"
-              disabled={!chosenVault || busyAction === 'checkout'}
+              disabled={!chosenVault || lockedByOther || busyAction === 'checkout'}
               onClick={() => void handleInstantCheckout()}
               className="px-4 py-2 text-sm font-semibold bg-cyan-500 hover:bg-cyan-400 disabled:opacity-40 text-slate-950 rounded-lg cursor-pointer"
             >
               {busyAction === 'checkout'
                 ? 'Processing...'
+                : lockedByOther
+                ? 'Locked by Other'
                 : chosenVault?.checkedOutBy
                 ? 'Check In Lease'
                 : 'Issue Exclusive Lease'}

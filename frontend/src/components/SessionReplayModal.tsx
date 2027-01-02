@@ -21,6 +21,11 @@ import type { RecordedSession } from '../types';
 
 const SPEEDS = [1, 2, 4] as const;
 
+function formatMmSs(totalSec: number): string {
+  const s = Math.max(0, Math.floor(totalSec));
+  return `${String(Math.floor(s / 60)).padStart(2, '0')}:${String(s % 60).padStart(2, '0')}`;
+}
+
 export function SessionReplayModal({
   session,
   currentOperator,
@@ -74,6 +79,25 @@ export function SessionReplayModal({
     return () => window.clearInterval(timer);
   }, [playing, speed, skipIdle, localSession]);
 
+  useEffect(() => {
+    if (!localSession) return;
+    const onKeyDown = (e: KeyboardEvent) => {
+      const tag = (e.target as HTMLElement | null)?.tagName;
+      if (tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT') return;
+      if (e.key === 'Escape') {
+        onClose();
+      } else if (e.key === ' ') {
+        e.preventDefault();
+        setElapsed((cur) => (cur >= localSession.durationSec ? 0 : cur));
+        setPlaying((p) => !p);
+      } else if (e.key === '1' || e.key === '2' || e.key === '4') {
+        setSpeed(Number(e.key) as 1 | 2 | 4);
+      }
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, [localSession, onClose]);
+
   const visibleCommands = useMemo(() => {
     if (!localSession) return [];
     return localSession.commands.filter((c) => c.offsetSec <= elapsed);
@@ -94,7 +118,7 @@ export function SessionReplayModal({
         method: 'POST',
         body: JSON.stringify({
           offsetSec: Math.floor(elapsed),
-          label: bookmarkLabel.trim() || `Key moment at 00:${String(Math.floor(elapsed)).padStart(2, '0')}`,
+          label: bookmarkLabel.trim() || `Key moment at ${formatMmSs(elapsed)}`,
         }),
       });
       setLocalSession(res.session);
@@ -313,18 +337,19 @@ export function SessionReplayModal({
                     {playing ? 'Pause' : 'Play'}
                   </button>
                   <span className="font-mono text-sm tabular-nums text-white">
-                    {String(Math.floor(elapsed / 60)).padStart(2, '0')}:{String(Math.floor(elapsed % 60)).padStart(2, '0')} /{' '}
-                    {String(Math.floor(localSession.durationSec / 60)).padStart(2, '0')}:{String(localSession.durationSec % 60).padStart(2, '0')}
+                    {formatMmSs(elapsed)} / {formatMmSs(localSession.durationSec)}
                   </span>
                 </div>
 
                 {/* Variable Playback Speed Controls (1x, 2x, 4x) */}
                 <div className="flex flex-wrap items-center gap-3">
-                  <div className="inline-flex items-center bg-[#090e1a] border border-[#243657] rounded-lg p-0.5 gap-0.5">
+                  <div className="inline-flex items-center bg-[#090e1a] border border-[#243657] rounded-lg p-0.5 gap-0.5" role="group" aria-label="Playback speed">
+                    <span className="text-[11px] text-slate-400 px-2 select-none">Speed</span>
                     {SPEEDS.map((s) => (
                       <button
                         key={s}
                         type="button"
+                        aria-pressed={speed === s}
                         onClick={() => setSpeed(s)}
                         className={`px-2.5 py-1 text-xs font-mono font-semibold rounded-md cursor-pointer transition-colors ${
                           speed === s ? 'bg-blue-600 text-white' : 'text-slate-300 hover:text-white'
@@ -359,7 +384,7 @@ export function SessionReplayModal({
                 <input
                   value={bookmarkLabel}
                   onChange={(e) => setBookmarkLabel(e.target.value)}
-                  placeholder={`Note at ${String(Math.floor(elapsed / 60)).padStart(2, '0')}:${String(Math.floor(elapsed % 60)).padStart(2, '0')}...`}
+                  placeholder={`Note at ${formatMmSs(elapsed)}...`}
                   className="flex-1 min-w-0 px-3 py-2 text-xs bg-[#090e1a] border border-[#243657] rounded-lg text-white placeholder:text-slate-500"
                 />
                 <button

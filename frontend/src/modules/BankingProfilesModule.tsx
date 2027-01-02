@@ -396,7 +396,7 @@ export function VendorAccessView({
   const [vendorOrg, setVendorOrg] = useState('');
   const [contactName, setContactName] = useState('');
   const [email, setEmail] = useState('');
-  const [sponsor, setSponsor] = useState('abebe.cbs');
+  const [sponsor, setSponsor] = useState('admin');
   const [contractRef, setContractRef] = useState('');
   const [allowedIps, setAllowedIps] = useState('');
   const [targetSystems, setTargetSystems] = useState('');

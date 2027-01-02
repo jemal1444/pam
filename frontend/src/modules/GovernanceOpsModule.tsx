@@ -1,17 +1,20 @@
-import { useMemo, useState } from 'react';
+import { useCallback, useEffect, useMemo, useState } from 'react';
 import {
+  Activity,
   CheckCircle2,
+  Cpu,
   Download,
   FileDown,
   FileSpreadsheet,
   Printer,
+  RefreshCw,
   RotateCcw,
   ShieldCheck,
   Zap,
 } from 'lucide-react';
 import { KpiTile, Panel, PanelHeader, StatusText } from '../components/ui';
 import { downloadAuditCsv, downloadAuditPdf, downloadComplianceExcel } from '../components/complianceExport';
-import { apiFetch } from '../api';
+import { apiDownloadBlob, apiFetch } from '../api';
 import { canPerform, permissionDeniedReason } from '../rbac';
 import { R1_R7_ROADMAP } from '../types';
 import type {
@@ -47,6 +50,7 @@ export function ComplianceAuditView({
   const [framework, setFramework] = useState<string>('All Frameworks');
   const [verification, setVerification] = useState<{ valid: boolean; totalEvents: number; checkedAt: string } | null>(null);
   const [showPdfPreview, setShowPdfPreview] = useState(false);
+  const [csvBusy, setCsvBusy] = useState(false);
 
   const pdfOpen = showPdfSignal(showPdfPreview, openPdfSignal);
 
@@ -75,9 +79,35 @@ export function ComplianceAuditView({
     }
   }
 
-  function handleExportCsv() {
-    downloadAuditCsv(filteredEvents, framework);
-    onNotify(`Downloaded hash-chained CSV ledger (${filteredEvents.length} events · ${framework}).`, 'success');
+  async function handleExportCsv() {
+    setCsvBusy(true);
+    try {
+      const param = framework === 'All Frameworks' ? '' : `?framework=${encodeURIComponent(framework)}`;
+      const { blob, headers, filename } = await apiDownloadBlob(`/api/v1/audit/export.csv${param}`);
+      const objectUrl = URL.createObjectURL(blob);
+      const anchor = document.createElement('a');
+      anchor.href = objectUrl;
+      anchor.download = filename;
+      document.body.appendChild(anchor);
+      anchor.click();
+      document.body.removeChild(anchor);
+      URL.revokeObjectURL(objectUrl);
+
+      const chainValid = headers.get('X-Audit-Chain-Valid') === 'true';
+      const eventCount = headers.get('X-Audit-Event-Count') ?? String(filteredEvents.length);
+      onNotify(
+        `Downloaded hash-chained CSV (${eventCount} events · Chain ${chainValid ? 'VERIFIED INTACT' : 'CHECK REQUIRED'} · ${framework}).`,
+        chainValid ? 'success' : 'error',
+      );
+    } catch (err) {
+      downloadAuditCsv(filteredEvents, framework);
+      onNotify(
+        `${err instanceof Error ? err.message : 'Server CSV export unavailable'} — downloaded local hash-chained CSV (${filteredEvents.length} events).`,
+        'info',
+      );
+    } finally {
+      setCsvBusy(false);
+    }
   }
 
   function handleExportPdf() {
@@ -150,10 +180,11 @@ export function ComplianceAuditView({
           </button>
           <button
             type="button"
-            onClick={handleExportCsv}
-            className="px-3 py-2 text-xs font-medium bg-blue-600 hover:bg-blue-500 text-white rounded-lg inline-flex items-center gap-1.5 cursor-pointer"
+            disabled={csvBusy}
+            onClick={() => void handleExportCsv()}
+            className="px-3 py-2 text-xs font-medium bg-blue-600 hover:bg-blue-500 disabled:opacity-50 text-white rounded-lg inline-flex items-center gap-1.5 cursor-pointer"
           >
-            <Download size={14} /> Download CSV
+            <Download size={14} /> {csvBusy ? 'Exporting CSV...' : 'Download CSV'}
           </button>
         </div>
       </div>
@@ -169,6 +200,16 @@ export function ComplianceAuditView({
         <PanelHeader
           title="Tamper-Evident Hash-Chained Audit Ledger"
           subtitle="Every identity, vault, JIT, session, and containment action is cryptographically linked. Click any row for full proof details."
+          action={
+            <button
+              type="button"
+              disabled={csvBusy}
+              onClick={() => void handleExportCsv()}
+              className="px-3 py-1.5 text-xs font-medium bg-cyan-500/15 hover:bg-cyan-500/25 disabled:opacity-50 border border-cyan-500/50 text-cyan-200 rounded-lg inline-flex items-center gap-1.5 cursor-pointer whitespace-nowrap"
+            >
+              <Download size={13} /> {csvBusy ? 'Exporting...' : 'Export Hash-Chained CSV'}
+            </button>
+          }
         />
         <div className="overflow-x-auto">
           <table className="w-full text-left text-xs">
@@ -182,24 +223,32 @@ export function ComplianceAuditView({
               </tr>
             </thead>
             <tbody className="divide-y divide-[#172338]">
-              {filteredEvents.map((ev) => (
-                <tr
-                  key={ev.eventId}
-                  onClick={() => onInspectEvent(ev)}
-                  className="hover:bg-[#131d30] cursor-pointer"
-                >
-                  <td className="py-3 px-4 font-mono tabular-nums text-slate-500">{ev.id}</td>
-                  <td className="py-3 px-4">
-                    <div className="font-mono text-slate-100 font-medium">{ev.eventType}</div>
-                    <div className="text-[11px] text-slate-400">{ev.actor}</div>
-                  </td>
-                  <td className="py-3 px-4 text-slate-300 max-w-md">{ev.summary}</td>
-                  <td className="py-3 px-4 text-slate-400 whitespace-nowrap">{ev.framework}</td>
-                  <td className="py-3 px-4 font-mono text-[11px] text-emerald-400/90" title={ev.eventHash}>
-                    {ev.eventHash.slice(0, 14)}...{ev.eventHash.slice(-6)}
+              {filteredEvents.length === 0 ? (
+                <tr>
+                  <td colSpan={5} className="py-8 px-4 text-center text-slate-400 text-xs">
+                    No audit ledger events match the selected framework scope ({framework}).
                   </td>
                 </tr>
-              ))}
+              ) : (
+                filteredEvents.map((ev) => (
+                  <tr
+                    key={ev.eventId}
+                    onClick={() => onInspectEvent(ev)}
+                    className="hover:bg-[#131d30] cursor-pointer"
+                  >
+                    <td className="py-3 px-4 font-mono tabular-nums text-slate-500">{ev.id}</td>
+                    <td className="py-3 px-4">
+                      <div className="font-mono text-slate-100 font-medium">{ev.eventType}</div>
+                      <div className="text-[11px] text-slate-400">{ev.actor}</div>
+                    </td>
+                    <td className="py-3 px-4 text-slate-300 max-w-md">{ev.summary}</td>
+                    <td className="py-3 px-4 text-slate-400 whitespace-nowrap">{ev.framework}</td>
+                    <td className="py-3 px-4 font-mono text-[11px] text-emerald-400/90" title={ev.eventHash}>
+                      {ev.eventHash.slice(0, 14)}...{ev.eventHash.slice(-6)}
+                    </td>
+                  </tr>
+                ))
+              )}
             </tbody>
           </table>
         </div>
@@ -419,6 +468,33 @@ export function SiemResponseView({
   );
 }
 
+type MicroserviceHealth = {
+  id: string;
+  name: string;
+  category: string;
+  latencyMs: number;
+  status: 'Healthy' | 'Degraded' | 'Down';
+  detail: string;
+  history: Array<{ timestamp: string; latencyMs: number; status: 'Healthy' | 'Degraded' | 'Down' }>;
+};
+
+type HealthTelemetryResponse = {
+  checkedAt: string;
+  uptimeSec: number;
+  memory: { heapUsedMb: number; heapTotalMb: number; rssMb: number };
+  summary: { healthyCount: number; totalServices: number; avgLatencyMs: number; expiringCerts: number };
+  services: MicroserviceHealth[];
+};
+
+function formatUptime(sec: number): string {
+  const hrs = Math.floor(sec / 3600);
+  const mins = Math.floor((sec % 3600) / 60);
+  const rem = sec % 60;
+  if (hrs > 0) return `${hrs}h ${mins}m ${rem}s`;
+  if (mins > 0) return `${mins}m ${rem}s`;
+  return `${rem}s`;
+}
+
 export function OperationsHaView({
   currentOperator,
   backupUpdatedAt,
@@ -429,6 +505,37 @@ export function OperationsHaView({
   onResetWorkspace: () => Promise<void>;
 }) {
   const canReset = canPerform(currentOperator, 'assets:manage');
+  const [telemetry, setTelemetry] = useState<HealthTelemetryResponse | null>(null);
+  const [rttMs, setRttMs] = useState<number | null>(null);
+  const [polling, setPolling] = useState(false);
+  const [autoPoll, setAutoPoll] = useState(true);
+
+  const fetchTelemetry = useCallback(async (silent = false) => {
+    if (!silent) setPolling(true);
+    const t0 = performance.now();
+    try {
+      const res = await apiFetch<HealthTelemetryResponse>('/api/v1/operations/health-telemetry');
+      setRttMs(Math.round(performance.now() - t0));
+      setTelemetry(res);
+    } catch {
+      // keep last known telemetry on transient network glitches
+    } finally {
+      if (!silent) setPolling(false);
+    }
+  }, []);
+
+  useEffect(() => {
+    void fetchTelemetry();
+  }, [fetchTelemetry]);
+
+  useEffect(() => {
+    if (!autoPoll) return;
+    const id = window.setInterval(() => {
+      void fetchTelemetry(true);
+    }, 10_000);
+    return () => window.clearInterval(id);
+  }, [autoPoll, fetchTelemetry]);
+
   const haClusters = [
     { service: 'Bank PAM API Cluster', topology: 'Active-Active (3 Nodes)', rpo: '0s', rto: '< 30s', status: 'Healthy' },
     { service: 'PostgreSQL HA (Patroni)', topology: 'Primary + 2 Sync Replicas', rpo: '0s', rto: '< 60s', status: 'Healthy' },
@@ -438,14 +545,144 @@ export function OperationsHaView({
     { service: 'WORM Recording Storage', topology: 'Object Lock Replication', rpo: '< 10s', rto: '< 5m', status: 'Healthy' },
   ];
 
+  const healthyCount = telemetry?.summary.healthyCount ?? 0;
+  const totalServices = telemetry?.summary.totalServices ?? 8;
+
   return (
     <div className="space-y-5">
       <div className="grid grid-cols-2 lg:grid-cols-4 gap-3.5">
-        <KpiTile label="Platform Availability" value="99.98%" meta="Last 90 days rolling" tone="good" />
-        <KpiTile label="Recording Storage" value="62%" meta="18.6 TB / 30 TB WORM" />
-        <KpiTile label="Certs Expiring < 30d" value="1" meta="gw-sec-01 (19 days left)" tone="warn" />
-        <KpiTile label="Release Coverage" value="R1–R7" meta="15 enterprise modules" tone="accent" />
+        <KpiTile
+          label="Microservices Healthy"
+          value={telemetry ? `${healthyCount} / ${totalServices}` : '—'}
+          meta={rttMs !== null ? `API RTT: ${rttMs}ms` : 'Checking telemetry...'}
+          tone={telemetry && healthyCount === totalServices ? 'good' : 'warn'}
+        />
+        <KpiTile
+          label="Avg Service Latency"
+          value={telemetry ? `${telemetry.summary.avgLatencyMs}ms` : '—'}
+          meta={telemetry ? `Uptime ${formatUptime(telemetry.uptimeSec)}` : 'Rolling check'}
+          tone="accent"
+        />
+        <KpiTile
+          label="Certs Expiring < 30d"
+          value={telemetry ? String(telemetry.summary.expiringCerts) : '—'}
+          meta="Across active jump gateways"
+          tone={telemetry && telemetry.summary.expiringCerts > 0 ? 'warn' : 'good'}
+        />
+        <KpiTile
+          label="Process Heap"
+          value={telemetry ? `${telemetry.memory.heapUsedMb} MB` : '—'}
+          meta={telemetry ? `RSS ${telemetry.memory.rssMb} MB · R1–R7` : 'Release coverage R1–R7'}
+        />
       </div>
+
+      {/* Real-Time API Latency & Microservice Health Monitor */}
+      <Panel className="overflow-hidden">
+        <PanelHeader
+          title="Real-Time API Latency & Microservice Health Monitor"
+          subtitle={
+            telemetry
+              ? `Live backend subsystem probes · Last checked ${telemetry.checkedAt.slice(11, 19)} UTC · Client RTT ${rttMs ?? 0}ms`
+              : 'Connecting to live backend microservice telemetry...'
+          }
+          action={
+            <div className="flex flex-wrap items-center gap-2">
+              <button
+                type="button"
+                onClick={() => setAutoPoll((v) => !v)}
+                className={`px-3 py-1.5 text-xs font-medium rounded-lg border inline-flex items-center gap-1.5 cursor-pointer transition-colors ${
+                  autoPoll
+                    ? 'bg-emerald-950/60 border-emerald-600/80 text-emerald-300'
+                    : 'bg-[#0b111e] border-[#243657] text-slate-300 hover:text-white'
+                }`}
+              >
+                <Activity size={13} className={autoPoll ? 'animate-pulse' : ''} />
+                Auto-Poll 10s: {autoPoll ? 'ON' : 'OFF'}
+              </button>
+              <button
+                type="button"
+                disabled={polling}
+                onClick={() => void fetchTelemetry()}
+                className="px-3 py-1.5 text-xs font-medium bg-[#18253d] hover:bg-[#223456] disabled:opacity-40 border border-[#283d63] text-slate-100 rounded-lg inline-flex items-center gap-1.5 cursor-pointer"
+              >
+                <RefreshCw size={13} className={polling ? 'animate-spin' : ''} />
+                {polling ? 'Probing...' : 'Refresh Now'}
+              </button>
+            </div>
+          }
+        />
+        <div className="p-5">
+          {!telemetry ? (
+            <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3.5">
+              {[1, 2, 3, 4].map((i) => (
+                <div key={i} className="h-28 rounded-lg bg-[#0b111e] border border-[#1a2842] animate-pulse" />
+              ))}
+            </div>
+          ) : (
+            <div className="grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-4 gap-3.5">
+              {telemetry.services.map((svc) => {
+                const maxBar = Math.max(20, ...svc.history.map((h) => h.latencyMs));
+                const toneColor =
+                  svc.status === 'Healthy'
+                    ? svc.latencyMs >= 18
+                      ? 'text-amber-400'
+                      : 'text-emerald-400'
+                    : svc.status === 'Degraded'
+                    ? 'text-amber-400'
+                    : 'text-rose-400';
+                const barBg =
+                  svc.status === 'Healthy'
+                    ? svc.latencyMs >= 18
+                      ? 'bg-amber-400'
+                      : 'bg-emerald-400'
+                    : svc.status === 'Degraded'
+                    ? 'bg-amber-400'
+                    : 'bg-rose-500';
+                return (
+                  <div
+                    key={svc.id}
+                    className="bg-[#0b111e] border border-[#1d2d4a] rounded-xl p-4 flex flex-col gap-2.5 transition-colors duration-300 hover:border-[#2c446e]"
+                  >
+                    <div className="flex items-start justify-between gap-2">
+                      <div className="min-w-0">
+                        <div className="text-xs font-semibold text-white truncate flex items-center gap-1.5">
+                          <Cpu size={13} className="text-cyan-400 shrink-0" />
+                          <span className="truncate">{svc.name}</span>
+                        </div>
+                        <div className="text-[11px] text-slate-400 mt-0.5">{svc.category}</div>
+                      </div>
+                      <StatusText status={svc.status} />
+                    </div>
+
+                    <div className="flex items-baseline justify-between">
+                      <span className={`text-xl font-mono font-bold tabular-nums transition-colors duration-300 ${toneColor}`}>
+                        {svc.latencyMs}<span className="text-xs font-normal text-slate-500 ml-0.5">ms</span>
+                      </span>
+                      <span className="text-[11px] text-slate-400 truncate max-w-[65%]" title={svc.detail}>
+                        {svc.detail}
+                      </span>
+                    </div>
+
+                    <div className="flex items-end gap-1 h-7 pt-1" title="Recent microservice latency samples">
+                      {svc.history.map((sample, idx) => {
+                        const pct = Math.min(100, Math.max(18, Math.round((sample.latencyMs / maxBar) * 100)));
+                        return (
+                          <div
+                            key={`${sample.timestamp}-${idx}`}
+                            className={`flex-1 rounded-t transition-all duration-500 ${barBg}`}
+                            style={{ height: `${pct}%` }}
+                            title={`${sample.latencyMs}ms · ${sample.status} · ${sample.timestamp.slice(11, 19)} UTC`}
+                          />
+                        );
+                      })}
+                    </div>
+                  </div>
+                );
+              })}
+            </div>
+          )}
+        </div>
+      </Panel>
 
       <Panel className="p-5 flex flex-wrap items-center justify-between gap-4">
         <div>

@@ -28,7 +28,7 @@ import { BreakGlassModal } from './components/BreakGlassModal';
 import { LoginScreen } from './components/LoginScreen';
 import type { AuthSession } from './components/LoginScreen';
 import { MfaStepUpModal } from './components/MfaStepUpModal';
-import { canPerform, getOperatorRoles, OPERATOR_SUMMARIES, permissionDeniedReason } from './rbac';
+import { canPerform, getOperatorRoles, OPERATOR_SUMMARIES, permissionDeniedReason, syncRbacUsers } from './rbac';
 import {
   clearLocalBackup,
   loadAckedAlerts,
@@ -248,6 +248,7 @@ export default function App() {
       ]);
       setOverview(ov);
       setAssets(as);
+      syncRbacUsers(us);
       setUsers(us);
       setVaultItems(vt);
       setRequests(rq);
@@ -539,7 +540,7 @@ export default function App() {
     try {
       await apiFetch('/api/v1/state/clear', { method: 'POST' });
       await loadAll(true);
-      notify('Cleared all mock users and operational records. Workspace is now clean.', 'success');
+      notify('Cleared all operational records. Bootstrap admin account and SHA-256 audit ledger preserved.', 'success');
     } catch (err) {
       notify(err instanceof Error ? err.message : 'Clear data denied', 'error');
     }
@@ -806,12 +807,21 @@ export default function App() {
             <GatewayModule
               gateways={gateways}
               assets={assets}
+              vaultItems={vaultItems}
+              sessions={sessions}
               currentOperator={operator}
+              requireMfa={requireMfa}
               onLaunchProxySession={async (ses) => {
                 setActiveSimGrant(null);
                 setActiveSimSession(ses);
                 await loadAll(true);
               }}
+              onAttachSession={(ses) => {
+                setActiveSimGrant(null);
+                setActiveSimSession(ses);
+              }}
+              onWatchReplay={(ses) => setReplaySessionId(ses.id)}
+              onRefresh={() => loadAll(true)}
               onNotify={notify}
             />
           )}

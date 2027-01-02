@@ -1,5 +1,5 @@
-const BACKUP_KEY = 'bank-pam-state-backup-v2';
-const ACK_ALERTS_KEY = 'bank-pam-ack-alerts-v1';
+const BACKUP_KEY = 'bank-pam-state-backup-v3';
+const ACK_ALERTS_KEY = 'bank-pam-ack-alerts-v2';
 
 export type StoredBackup = {
   version: number;
@@ -18,6 +18,7 @@ export type StoredBackup = {
   databaseActivities?: unknown[];
   recurringSchedules?: unknown[];
   infraConnectors?: unknown[];
+  gatewayNodes?: unknown[];
 };
 
 export function loadLocalBackup(): StoredBackup | null {

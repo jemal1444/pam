@@ -352,20 +352,20 @@ export type ScoreResult = {
 };
 
 export const BANKING_ROLES = [
-  { role: 'PAM Super Administrator', scope: 'Platform configuration & HA nodes', sod: 'Cannot approve own JIT grants or erase audit logs', users: 1 },
-  { role: 'PAM Security Administrator', scope: 'Security policies, rotation rules & vault governance', sod: 'Separated from CBS/SWIFT operational execution', users: 2 },
-  { role: 'IS Security Officer', scope: 'Security oversight & maker-checker policy authority', sod: 'Independent reviewer of high-risk requests', users: 2 },
-  { role: 'System Administrator', scope: 'Authorized Linux, Windows & virtualization targets', sod: 'No direct vault secret reveal; JIT only', users: 8 },
-  { role: 'Database Administrator', scope: 'Oracle, MySQL & PostgreSQL administrative access', sod: 'No financial transaction write bypass', users: 4 },
-  { role: 'Network Administrator', scope: 'Cisco switches, routers, firewalls & VPN', sod: 'Firewall edits require ticket & peer review', users: 3 },
-  { role: 'SWIFT Security Officer', scope: 'Dedicated SWIFT privileged access governance', sod: 'Mandatory dual custody with IS Security', users: 2 },
-  { role: 'CBS Administrator', scope: 'Core banking app & middleware administration', sod: 'Cannot approve own production access', users: 5 },
-  { role: 'Access Requester', scope: 'Submit time-bound JIT requests with ticket refs', sod: 'Explicitly blocked from self-approval', users: 18 },
-  { role: 'Access Approver', scope: 'Approve or reject JIT access requests', sod: 'Must differ from requester identity', users: 6 },
-  { role: 'Internal Auditor', scope: 'Read-only audit ledger, recordings & evidence', sod: 'No write, session launch, or vault access', users: 3 },
-  { role: 'SOC Analyst', scope: 'Monitor UEBA alerts, SIEM correlation & containment', sod: 'Consequential user disable requires approval', users: 4 },
-  { role: 'Vendor Administrator', scope: 'Restricted third-party support targets', sod: 'IP allowlisted, no outbound file transfers', users: 3 },
-  { role: 'Executive Management', scope: 'Read-only posture score & compliance analytics', sod: 'No operational system access', users: 5 },
+  { role: 'PAM Super Administrator', scope: 'Bootstrap platform admin, RBAC users, assets & HA nodes', sod: 'Cannot approve own JIT grants or erase audit logs', users: 1 },
+  { role: 'PAM Security Administrator', scope: 'Security policies, rotation rules & vault governance', sod: 'Separated from CBS/SWIFT operational execution', users: 0 },
+  { role: 'IS Security Officer', scope: 'Security oversight & maker-checker policy authority', sod: 'Independent reviewer of high-risk requests', users: 0 },
+  { role: 'System Administrator', scope: 'Authorized Linux, Windows & virtualization targets', sod: 'No direct vault secret reveal; JIT only', users: 0 },
+  { role: 'Database Administrator', scope: 'Oracle, MySQL & PostgreSQL administrative access', sod: 'No financial transaction write bypass', users: 0 },
+  { role: 'Network Administrator', scope: 'Cisco switches, routers, firewalls & VPN', sod: 'Firewall edits require ticket & peer review', users: 0 },
+  { role: 'SWIFT Security Officer', scope: 'Dedicated SWIFT privileged access governance', sod: 'Mandatory dual custody with IS Security', users: 0 },
+  { role: 'CBS Administrator', scope: 'Core banking app & middleware administration', sod: 'Cannot approve own production access', users: 0 },
+  { role: 'Access Requester', scope: 'Submit time-bound JIT requests with ticket refs', sod: 'Explicitly blocked from self-approval', users: 0 },
+  { role: 'Access Approver', scope: 'Approve or reject JIT access requests', sod: 'Must differ from requester identity', users: 0 },
+  { role: 'Internal Auditor', scope: 'Read-only audit ledger, recordings & evidence', sod: 'No write, session launch, or vault access', users: 0 },
+  { role: 'SOC Analyst', scope: 'Monitor UEBA alerts, SIEM correlation & containment', sod: 'Consequential user disable requires approval', users: 0 },
+  { role: 'Vendor Administrator', scope: 'Restricted third-party support targets', sod: 'IP allowlisted, no outbound file transfers', users: 0 },
+  { role: 'Executive Management', scope: 'Read-only posture score & compliance analytics', sod: 'No operational system access', users: 0 },
 ];
 
 export const R1_R7_ROADMAP = [
@@ -379,9 +379,5 @@ export const R1_R7_ROADMAP = [
 ];
 
 export const OPERATOR_PRESETS = [
-  { subject: 'sara.approver', label: 'Sara Mekonnen (IS Security Approver)' },
-  { subject: 'abebe.cbs', label: 'Abebe Tadesse (CBS Admin / Requester)' },
-  { subject: 'hiwot.swift', label: 'Hiwot Alemayehu (SWIFT Security Officer)' },
-  { subject: 'mulu.soc', label: 'Mulugeta Kebede (SOC Analyst)' },
-  { subject: 'tigist.audit', label: 'Tigist Hailu (Internal Auditor)' },
+  { subject: 'admin', label: 'admin (PAM Super Administrator)' },
 ];
